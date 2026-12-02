@@ -1,0 +1,175 @@
+"""Offline tests for the BEV world model, its baselines and the occupancy metric."""
+
+import math
+
+import pytest
+import torch
+
+from skynet.baselines.bev import (
+    ConstantVelocityBEVPredictor,
+    PersistencePredictor,
+    constant_velocity_bev,
+)
+from skynet.data.nuscenes import NuScenesTables
+from skynet.eval.bev_metrics import evaluate_bev_iou, occupancy_iou, tune_threshold
+from skynet.eval.ood import BEVSpec, boxes_to_bev, evaluate_ood_shift, extract_scene_windows
+from skynet.models.bev import (
+    BEV_SPEC,
+    BEVPredictor,
+    BEVWorldModel,
+    batch_iou,
+    bev_loss,
+    train_world_model,
+)
+from skynet.models.bev.world_model import _rotate, stack_windows
+
+SPEC = BEVSpec(x_range=(-20.0, 60.0), y_range=(-20.0, 20.0), resolution_m=1.0)
+
+
+@pytest.fixture
+def windows(make_nuscenes):
+    root = make_nuscenes(num_samples=12, scene_name="scene-0103")
+    tables = NuScenesTables(root)
+    return tables, extract_scene_windows(tables, ["scene-0103"], 3, 6, SPEC)
+
+
+def test_untrained_model_reproduces_its_base_map(windows):
+    _, wins = windows
+    past, _, prior = stack_windows(wins[:2], SPEC)
+    eps = 1e-3
+
+    with_prior = BEVWorldModel(width=8, depth=2).eval()
+    with torch.no_grad():
+        pred = torch.sigmoid(with_prior(past, prior))
+    assert pred.shape == (2, 6, 3, SPEC.height, SPEC.width)
+    assert torch.allclose(pred, prior.clamp(eps, 1 - eps), atol=1e-5)
+
+    no_prior = BEVWorldModel(width=8, depth=2, use_prior=False).eval()
+    with torch.no_grad():
+        pred = torch.sigmoid(no_prior(past))
+    last = past[:, -1].clamp(eps, 1 - eps).unsqueeze(1).expand_as(pred)
+    assert torch.allclose(pred, last, atol=1e-5)
+
+
+def test_flow_model_with_zero_flow_is_the_prior(windows):
+    _, wins = windows
+    past, _, prior = stack_windows(wins[:2], SPEC)
+    model = BEVWorldModel(width=8, depth=2, flow=True).eval()
+    with torch.no_grad():
+        pred = torch.sigmoid(model(past, prior))
+    assert torch.allclose(pred, prior.clamp(1e-3, 1 - 1e-3), atol=1e-4)
+    with pytest.raises(ValueError):
+        BEVWorldModel(use_prior=False, flow=True)
+
+
+def test_model_input_validation():
+    with pytest.raises(ValueError):
+        BEVWorldModel(past_frames=3)(torch.zeros(1, 2, 3, 16, 16))
+    with pytest.raises(ValueError):
+        BEVWorldModel(past_frames=3, use_prior=True)(torch.zeros(1, 3, 3, 16, 16))
+
+
+def test_bev_loss_prefers_the_right_map():
+    target = torch.zeros(1, 1, 3, 8, 8)
+    target[..., 2:4, 2:4] = 1.0
+    good = (target * 2 - 1) * 6
+    assert bev_loss(good, target) < bev_loss(-good, target)
+    assert batch_iou(torch.cat([good] * 6, dim=1), torch.cat([target] * 6, dim=1)) == 1.0
+
+
+def test_rotation_augmentation_keeps_shapes_and_moves_the_same_way():
+    past = torch.zeros(2, 3, 3, 20, 20)
+    future = torch.zeros(2, 6, 3, 20, 20)
+    past[..., 14:16, 10:12] = 1.0
+    future[..., 14:16, 10:12] = 1.0
+    out_past, out_future = _rotate([past, future], max_deg=180.0)
+    assert out_past.shape == past.shape and out_future.shape == future.shape
+    # the same angle is applied to every tensor of a sample, so they stay aligned
+    assert torch.allclose(out_past[:, 0], out_future[:, 0], atol=1e-6)
+    assert torch.allclose(_rotate([past], max_deg=0.0)[0], past, atol=1e-5)
+
+
+def test_training_runs_and_never_ends_worse_than_the_base_map(windows):
+    _, wins = windows
+    model = BEVWorldModel(width=8, depth=2)
+    history = train_world_model(
+        model, wins[:3], wins[3:], spec=SPEC, epochs=3, batch_size=2, patience=3
+    )
+    assert len(history["train"]) == len(history["val"]) == len(history["val_iou"]) >= 1
+    assert all(math.isfinite(v) for v in history["train"] + history["val"])
+    # epoch 0 (the untrained model = the prior) is a candidate, so the result cannot be
+    # worse on the monitored windows than the constant-velocity prior
+    dev = stack_windows(wins[3:], SPEC)
+    with torch.no_grad():
+        trained = batch_iou(model.eval()(dev[0], dev[2]), dev[1])
+        base = batch_iou(BEVWorldModel(width=8, depth=2).eval()(dev[0], dev[2]), dev[1])
+    assert trained >= base - 1e-6
+
+
+def test_occupancy_iou_binarises_the_ground_truth_at_its_own_threshold():
+    a = torch.zeros(3, 4, 4)
+    a[0, :2, :2] = 1.0
+    b = torch.zeros(3, 4, 4)
+    b[1, :2, :4] = 1.0
+    assert occupancy_iou(a, a) == pytest.approx(1.0)
+    assert occupancy_iou(a, b) == pytest.approx(4 / 8)
+    assert occupancy_iou(torch.zeros(3, 4, 4), torch.zeros(3, 4, 4)) is None
+    faint = torch.zeros(3, 4, 4)
+    faint[0, 0, 0] = 0.2  # a small object: below 0.5 but still present in the ground truth
+    assert occupancy_iou(torch.ones(3, 4, 4), faint, threshold=0.5) == pytest.approx(1 / 16)
+
+
+def test_small_agents_survive_on_the_fine_grid():
+    """Why the world model uses 0.5 m cells: a pedestrian must not vanish from the raster."""
+
+    def visible(res):
+        spec = BEVSpec(x_range=(-10.0, 10.0), y_range=(-10.0, 10.0), resolution_m=res)
+        hits = 0
+        for k in range(40):
+            x, y = -5.0 + 0.173 * k % 7, -5.0 + 0.291 * k % 7
+            box = torch.tensor([[x, y, 0.6, 0.6, 0.1 * k, 1.0]])
+            hits += int(boxes_to_bev(box, spec).max() >= 0.5)
+        return hits / 40
+
+    assert visible(0.5) >= 0.95
+    assert visible(0.5) > visible(1.0)
+    assert BEV_SPEC.resolution_m == 0.5 and BEV_SPEC.shape == (3, 200, 200)
+
+
+def test_tune_threshold_picks_the_sharper_cutoff(windows):
+    _, wins = windows
+    best = tune_threshold(PersistencePredictor(SPEC), wins)
+    assert best in (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)
+
+
+def test_baselines_and_model_work_as_ood_predictors(windows):
+    tables, wins = windows
+    predictors = {
+        "persistence": PersistencePredictor(SPEC),
+        "constant_velocity": ConstantVelocityBEVPredictor(SPEC),
+        "world_model": BEVPredictor(BEVWorldModel(width=8, depth=2), SPEC),
+    }
+    for predictor in predictors.values():
+        iou = evaluate_bev_iou(predictor, wins)
+        assert set(iou) == {"1s", "2s", "3s", "avg"}
+        assert all(0.0 <= v <= 1.0 for v in iou.values())
+
+    results = evaluate_ood_shift(
+        predictors,
+        tables,
+        ["scene-0103"],
+        spec=SPEC,
+        fid_fn=lambda real, fake: float((real.mean() - fake.mean()).abs()) + 1.0,
+    )
+    assert set(results) == set(predictors)
+    for entry in results.values():
+        assert math.isfinite(entry["baseline"]["cd"]["avg"])
+
+
+def test_constant_velocity_tracks_a_moving_agent(windows):
+    _, wins = windows
+    win = wins[0]
+    assert len(win.past_agents) > 0
+    pred = constant_velocity_bev(win, SPEC)
+    assert pred.shape == win.gt_bev.shape
+    assert pred.max() > 0.5
