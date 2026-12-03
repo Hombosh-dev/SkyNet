@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from skynet.data.nuscenes import MINI_SPLITS, NuScenesTables
+from skynet.data.nuscenes import MINI_SPLITS, TRAINVAL_SPLITS, NuScenesTables
 
 
 def test_scene_samples_follow_next_links_not_file_order(tables):
@@ -30,7 +30,16 @@ def test_split_all_lists_every_scene(tables):
 
 def test_unknown_split_raises(tables):
     with pytest.raises(ValueError, match="unknown split"):
-        tables.split_scene_names("val")
+        tables.split_scene_names("test")
+
+
+def test_trainval_splits_are_official_and_filtered_to_loaded_scenes(tables):
+    assert len(TRAINVAL_SPLITS["train"]) == 700 and len(TRAINVAL_SPLITS["val"]) == 150
+    assert not set(TRAINVAL_SPLITS["train"]) & set(TRAINVAL_SPLITS["val"])
+    # the fixture holds only scene-0103, which belongs to the official val split
+    assert tables.split_scene_names("val") == ["scene-0103"]
+    with pytest.raises(ValueError, match="no scene"):
+        tables.split_scene_names("train")
 
 
 def test_missing_tables_raise(tmp_path):

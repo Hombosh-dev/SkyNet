@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+from skynet.data.splits import TRAINVAL_TRAIN, TRAINVAL_VAL
+
 # Official mini splits (nuscenes-devkit, nuscenes/utils/splits.py).
 MINI_SPLITS = {
     "mini_train": [
@@ -28,6 +30,7 @@ MINI_SPLITS = {
     ],
     "mini_val": ["scene-0103", "scene-0916"],
 }
+TRAINVAL_SPLITS = {"train": TRAINVAL_TRAIN, "val": TRAINVAL_VAL}
 
 
 def quaternion_to_matrix(q) -> np.ndarray:
@@ -89,11 +92,23 @@ class NuScenesTables:
             self.annotations_of.setdefault(ann["sample_token"], []).append(ann)
 
     def split_scene_names(self, split: str) -> list[str]:
-        """Scene names of ``mini_train``, ``mini_val`` or ``all``."""
+        """Scene names of ``mini_train``, ``mini_val``, ``train``, ``val`` or ``all``.
+
+        ``train`` / ``val`` are the official v1.0-trainval splits (700 / 150 scenes),
+        restricted to the scenes present in the loaded tables, so they need the
+        ``v1.0-trainval`` metadata; on mini they would give 6 / 4 scenes, not mini's split.
+        """
         if split == "all":
             return [s["name"] for s in self.scenes]
+        if split in TRAINVAL_SPLITS:
+            names = [n for n in TRAINVAL_SPLITS[split] if n in self.scene_by_name]
+            if not names:
+                raise ValueError(f"no scene of the {split!r} split is in these tables")
+            return names
         if split not in MINI_SPLITS:
-            raise ValueError(f"unknown split {split!r}; use mini_train, mini_val or all")
+            raise ValueError(
+                f"unknown split {split!r}; use mini_train, mini_val, train, val or all"
+            )
         return list(MINI_SPLITS[split])
 
     def scene_sample_tokens(self, scene_name: str) -> list[str]:
