@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import dataclass
-from typing import Any, Callable, Protocol
+from typing import Any, Callable, Protocol, Sequence, overload
 
 import numpy as np
 import torch
@@ -175,13 +175,19 @@ def _grid_centers(spec: BEVSpec) -> tuple[torch.Tensor, torch.Tensor]:
 
 
 def boxes_to_bev(boxes: torch.Tensor, spec: BEVSpec = BEVSpec()) -> torch.Tensor:
-    """Rasterize ``(K, 6)`` boxes ``(x, y, length, width, yaw, class_id)`` into ``(3, H, W)``."""
+    """Rasterize ``(K, 6)`` boxes ``(x, y, length, width, yaw, class_id)`` into ``(3, H, W)``.
+
+    Each box is evaluated only on the cells it can reach (its footprint plus the soft edge),
+    not on the whole grid: same output, but cheap enough to render windows on the fly.
+    """
     bev = torch.zeros(spec.shape, dtype=torch.float32)
     if len(boxes) == 0:
         return bev
 
     gx, gy = _grid_centers(spec)
-    soft_scale = 0.35 * spec.resolution_m
+    res = spec.resolution_m
+    soft_scale = 0.35 * res
+    edge = 3.0 * soft_scale  # occupancy is cut to zero beyond this margin
     for row in boxes:
         bx, by, length, width, yaw, cls_idx = row.tolist()
         if not (
@@ -189,16 +195,25 @@ def boxes_to_bev(boxes: torch.Tensor, spec: BEVSpec = BEVSpec()) -> torch.Tensor
             and spec.y_range[0] - width <= by <= spec.y_range[1] + width
         ):
             continue
-        dx = gx - bx
-        dy = gy - by
+        # every cell with margin <= edge lies within this radius of the box centre
+        reach = math.hypot(0.5 * length + edge, 0.5 * width + edge)
+        r0 = max(0, int(math.floor((bx - reach - spec.x_range[0]) / res)))
+        r1 = min(spec.height, int(math.ceil((bx + reach - spec.x_range[0]) / res)) + 1)
+        c0 = max(0, int(math.floor((by - reach - spec.y_range[0]) / res)))
+        c1 = min(spec.width, int(math.ceil((by + reach - spec.y_range[0]) / res)) + 1)
+        if r0 >= r1 or c0 >= c1:
+            continue
+        dx = gx[r0:r1, c0:c1] - bx
+        dy = gy[r0:r1, c0:c1] - by
         c_yaw, s_yaw = math.cos(yaw), math.sin(yaw)
         lx = c_yaw * dx + s_yaw * dy
         ly = -s_yaw * dx + c_yaw * dy
         margin = torch.maximum(lx.abs() - 0.5 * length, ly.abs() - 0.5 * width)
         occ = torch.sigmoid(-margin / soft_scale)
-        occ = torch.where(margin <= 3.0 * soft_scale, occ, torch.zeros_like(occ))
+        occ = torch.where(margin <= edge, occ, torch.zeros_like(occ))
         ch = CLASS_TO_CHANNEL[int(cls_idx)]
-        bev[ch] = torch.maximum(bev[ch], occ)
+        patch = bev[ch, r0:r1, c0:c1]
+        torch.maximum(patch, occ, out=patch)
     return bev.clamp(0.0, 1.0)
 
 
@@ -287,6 +302,111 @@ def _boxes_at_sample(
     return tensor, by_inst
 
 
+def window_t0s(num_frames: int, past_frames: int = 3, future_frames: int = 6) -> range:
+    """Indices ``t0`` of the windows of a scene with ``num_frames`` keyframes."""
+    return range(past_frames - 1, num_frames - future_frames)
+
+
+def build_scene_window(
+    tables: NuScenesTables,
+    scene_name: str,
+    t0: int,
+    past_frames: int = 3,
+    future_frames: int = 6,
+    spec: BEVSpec = BEVSpec(),
+    tokens: list[str] | None = None,
+) -> SceneWindow:
+    """The ``P -> N`` window of ``scene_name`` anchored at keyframe ``t0`` (its ego frame)."""
+    if tokens is None:
+        tokens = tables.scene_sample_tokens(scene_name)
+    if t0 not in window_t0s(len(tokens), past_frames, future_frames):
+        raise IndexError(f"t0={t0} has no full window in {scene_name} ({len(tokens)} frames)")
+    stamps = [tables.timestamp(tok) for tok in tokens]
+    rot0, trans0 = tables.ego_pose(tokens[t0])
+    yaw0 = yaw_of(rot0)
+
+    past_tokens = tokens[t0 - past_frames + 1 : t0 + 1]
+    future_tokens = tokens[t0 + 1 : t0 + 1 + future_frames]
+
+    past_bevs: list[torch.Tensor] = []
+    past_maps = []
+    for tok in past_tokens:
+        boxes, inst_map = _boxes_at_sample(tables, tok, rot0, trans0)
+        past_bevs.append(boxes_to_bev(boxes, spec))
+        past_maps.append(inst_map)
+
+    future_bevs: list[torch.Tensor] = []
+    future_pts: list[torch.Tensor] = []
+    future_maps = []
+    for tok in future_tokens:
+        boxes, inst_map = _boxes_at_sample(tables, tok, rot0, trans0)
+        future_bevs.append(boxes_to_bev(boxes, spec))
+        future_pts.append(boxes_to_point_cloud(boxes, spec))
+        future_maps.append(inst_map)
+
+    anchor_ids = sorted(past_maps[-1])
+    num_agents = len(anchor_ids)
+    past_agents = torch.zeros((num_agents, past_frames, 9), dtype=torch.float32)
+    past_valid = torch.zeros((num_agents, past_frames), dtype=torch.bool)
+    future_xy = torch.zeros((num_agents, future_frames, 2), dtype=torch.float32)
+    future_valid = torch.zeros((num_agents, future_frames), dtype=torch.bool)
+
+    for a_idx, inst_id in enumerate(anchor_ids):
+        for p_idx, p_map in enumerate(past_maps):
+            if inst_id in p_map:
+                pos, yaw, vel, (length, width), cls_idx = p_map[inst_id]
+                past_agents[a_idx, p_idx] = torch.tensor(
+                    [
+                        float(pos[0]),
+                        float(pos[1]),
+                        length,
+                        width,
+                        math.sin(yaw),
+                        math.cos(yaw),
+                        float(vel[0]),
+                        float(vel[1]),
+                        float(cls_idx),
+                    ],
+                    dtype=torch.float32,
+                )
+                past_valid[a_idx, p_idx] = True
+        for f_idx, f_map in enumerate(future_maps):
+            if inst_id in f_map:
+                pos = f_map[inst_id][0]
+                future_xy[a_idx, f_idx] = torch.tensor(
+                    [float(pos[0]), float(pos[1])], dtype=torch.float32
+                )
+                future_valid[a_idx, f_idx] = True
+
+    def _ego_rel(tok: str) -> list[float]:
+        rot, trans = tables.ego_pose(tok)
+        d_xy = (rot0.T @ (trans - trans0))[:2]
+        d_yaw = (yaw_of(rot) - yaw0 + math.pi) % (2.0 * math.pi) - math.pi
+        return [float(d_xy[0]), float(d_xy[1]), float(d_yaw)]
+
+    past_ego = torch.tensor([_ego_rel(tok) for tok in past_tokens], dtype=torch.float32)
+    ego_action = torch.tensor([_ego_rel(tok) for tok in future_tokens], dtype=torch.float32)
+    future_dt = torch.tensor(
+        [stamps[t0 + 1 + k] - stamps[t0] for k in range(future_frames)],
+        dtype=torch.float32,
+    )
+
+    return SceneWindow(
+        scene_name=scene_name,
+        sample_token=tokens[t0],
+        past_agents=past_agents,
+        past_valid=past_valid,
+        past_ego=past_ego,
+        ego_action=ego_action,
+        future_dt=future_dt,
+        past_bev=torch.stack(past_bevs, dim=0),
+        gt_bev=torch.stack(future_bevs, dim=0),
+        gt_points=future_pts,
+        future_agent_xy=future_xy,
+        future_agent_valid=future_valid,
+    )
+
+
 def extract_scene_windows(
     tables: NuScenesTables,
     scene_names: list[str],
@@ -294,98 +414,71 @@ def extract_scene_windows(
     future_frames: int = 6,
     spec: BEVSpec = BEVSpec(),
 ) -> list[SceneWindow]:
-    """Build ``P -> N`` evaluation windows in each keyframe's ``t0`` ego coordinates."""
+    """Build every ``P -> N`` window of ``scene_names`` in its ``t0`` ego coordinates.
+
+    All rasters are kept in memory (4.3 MB per window on a 0.5 m grid), which is fine for
+    mini; for v1.0-trainval use ``LazySceneWindows``, which renders a window when indexed.
+    """
     windows: list[SceneWindow] = []
     for scene_name in scene_names:
         tokens = tables.scene_sample_tokens(scene_name)
-        stamps = [tables.timestamp(tok) for tok in tokens]
-        for t0 in range(past_frames - 1, len(tokens) - future_frames):
-            rot0, trans0 = tables.ego_pose(tokens[t0])
-            yaw0 = yaw_of(rot0)
-
-            past_tokens = tokens[t0 - past_frames + 1 : t0 + 1]
-            future_tokens = tokens[t0 + 1 : t0 + 1 + future_frames]
-
-            past_bevs: list[torch.Tensor] = []
-            past_maps = []
-            for tok in past_tokens:
-                boxes, inst_map = _boxes_at_sample(tables, tok, rot0, trans0)
-                past_bevs.append(boxes_to_bev(boxes, spec))
-                past_maps.append(inst_map)
-
-            future_bevs: list[torch.Tensor] = []
-            future_pts: list[torch.Tensor] = []
-            future_maps = []
-            for tok in future_tokens:
-                boxes, inst_map = _boxes_at_sample(tables, tok, rot0, trans0)
-                future_bevs.append(boxes_to_bev(boxes, spec))
-                future_pts.append(boxes_to_point_cloud(boxes, spec))
-                future_maps.append(inst_map)
-
-            anchor_ids = sorted(past_maps[-1])
-            num_agents = len(anchor_ids)
-            past_agents = torch.zeros((num_agents, past_frames, 9), dtype=torch.float32)
-            past_valid = torch.zeros((num_agents, past_frames), dtype=torch.bool)
-            future_xy = torch.zeros((num_agents, future_frames, 2), dtype=torch.float32)
-            future_valid = torch.zeros((num_agents, future_frames), dtype=torch.bool)
-
-            for a_idx, inst_id in enumerate(anchor_ids):
-                for p_idx, p_map in enumerate(past_maps):
-                    if inst_id in p_map:
-                        pos, yaw, vel, (length, width), cls_idx = p_map[inst_id]
-                        past_agents[a_idx, p_idx] = torch.tensor(
-                            [
-                                float(pos[0]),
-                                float(pos[1]),
-                                length,
-                                width,
-                                math.sin(yaw),
-                                math.cos(yaw),
-                                float(vel[0]),
-                                float(vel[1]),
-                                float(cls_idx),
-                            ],
-                            dtype=torch.float32,
-                        )
-                        past_valid[a_idx, p_idx] = True
-                for f_idx, f_map in enumerate(future_maps):
-                    if inst_id in f_map:
-                        pos = f_map[inst_id][0]
-                        future_xy[a_idx, f_idx] = torch.tensor(
-                            [float(pos[0]), float(pos[1])], dtype=torch.float32
-                        )
-                        future_valid[a_idx, f_idx] = True
-
-            def _ego_rel(tok: str) -> list[float]:
-                rot, trans = tables.ego_pose(tok)
-                d_xy = (rot0.T @ (trans - trans0))[:2]
-                d_yaw = (yaw_of(rot) - yaw0 + math.pi) % (2.0 * math.pi) - math.pi
-                return [float(d_xy[0]), float(d_xy[1]), float(d_yaw)]
-
-            past_ego = torch.tensor([_ego_rel(tok) for tok in past_tokens], dtype=torch.float32)
-            ego_action = torch.tensor([_ego_rel(tok) for tok in future_tokens], dtype=torch.float32)
-            future_dt = torch.tensor(
-                [stamps[t0 + 1 + k] - stamps[t0] for k in range(future_frames)],
-                dtype=torch.float32,
-            )
-
+        for t0 in window_t0s(len(tokens), past_frames, future_frames):
             windows.append(
-                SceneWindow(
-                    scene_name=scene_name,
-                    sample_token=tokens[t0],
-                    past_agents=past_agents,
-                    past_valid=past_valid,
-                    past_ego=past_ego,
-                    ego_action=ego_action,
-                    future_dt=future_dt,
-                    past_bev=torch.stack(past_bevs, dim=0),
-                    gt_bev=torch.stack(future_bevs, dim=0),
-                    gt_points=future_pts,
-                    future_agent_xy=future_xy,
-                    future_agent_valid=future_valid,
-                )
+                build_scene_window(tables, scene_name, t0, past_frames, future_frames, spec, tokens)
             )
     return windows
+
+
+class LazySceneWindows(Sequence[SceneWindow]):
+    """The windows of ``extract_scene_windows``, built only when indexed.
+
+    Only ``(scene, t0)`` pairs are stored, so the memory does not grow with the number of
+    windows (v1.0-trainval has ~27k: ~115 GB as rasters). Indexing returns the same
+    ``SceneWindow`` that ``extract_scene_windows`` would, so it works with every predictor
+    and metric that iterates windows, and with a ``torch.utils.data.DataLoader``.
+    """
+
+    def __init__(
+        self,
+        tables: NuScenesTables,
+        scene_names: list[str],
+        past_frames: int = 3,
+        future_frames: int = 6,
+        spec: BEVSpec = BEVSpec(),
+    ):
+        self.tables = tables
+        self.past_frames = past_frames
+        self.future_frames = future_frames
+        self.spec = spec
+        self.tokens = {name: tables.scene_sample_tokens(name) for name in scene_names}
+        self.index = [
+            (name, t0)
+            for name, toks in self.tokens.items()
+            for t0 in window_t0s(len(toks), past_frames, future_frames)
+        ]
+
+    def __len__(self) -> int:
+        return len(self.index)
+
+    @overload
+    def __getitem__(self, i: int) -> SceneWindow: ...
+
+    @overload
+    def __getitem__(self, i: slice) -> list[SceneWindow]: ...
+
+    def __getitem__(self, i):
+        if isinstance(i, slice):
+            return [self[k] for k in range(*i.indices(len(self)))]
+        name, t0 = self.index[i]
+        return build_scene_window(
+            self.tables,
+            name,
+            t0,
+            self.past_frames,
+            self.future_frames,
+            self.spec,
+            self.tokens[name],
+        )
 
 
 def relative_drop_pct(baseline: float, shifted: float) -> float:
@@ -397,7 +490,7 @@ def relative_drop_pct(baseline: float, shifted: float) -> float:
 
 def evaluate_predictor_windows(
     predictor: OODPredictor,
-    windows: list[SceneWindow],
+    windows: Sequence[SceneWindow],
     fid_feature: int | None = 64,
     fid_fn: Callable[[torch.Tensor, torch.Tensor], float] | None = None,
 ) -> dict[str, Any]:
@@ -409,10 +502,12 @@ def evaluate_predictor_windows(
     real_bevs: list[torch.Tensor] = []
     fake_bevs: list[torch.Tensor] = []
 
+    keep_maps = fid_fn is not None or fid_feature is not None  # only FID needs every map
     for win in windows:
         pred_pts, pred_bev = predictor.predict_window(win)
-        real_bevs.append(win.gt_bev.clamp(0.0, 1.0))
-        fake_bevs.append(pred_bev.clamp(0.0, 1.0))
+        if keep_maps:
+            real_bevs.append(win.gt_bev.clamp(0.0, 1.0))
+            fake_bevs.append(pred_bev.clamp(0.0, 1.0))
         for step in range(num_steps):
             gt_pts = win.gt_points[step]
             if len(gt_pts) == 0:
@@ -428,14 +523,14 @@ def evaluate_predictor_windows(
     all_vals = [v for vals in step_cds for v in vals]
     cd_by_horizon["all_steps_mean"] = sum(all_vals) / len(all_vals) if all_vals else float("nan")
 
-    real_batch = torch.cat(real_bevs, dim=0)
-    fake_batch = torch.cat(fake_bevs, dim=0)
-    if fid_fn is not None:
-        fid_val: float | None = float(fid_fn(real_batch, fake_batch))
-    elif fid_feature is not None:
-        fid_val = float(fid_score(real_batch, fake_batch, feature=fid_feature))
-    else:
-        fid_val = None
+    fid_val: float | None = None
+    if keep_maps:
+        real_batch = torch.cat(real_bevs, dim=0)
+        fake_batch = torch.cat(fake_bevs, dim=0)
+        if fid_fn is not None:
+            fid_val = float(fid_fn(real_batch, fake_batch))
+        else:
+            fid_val = float(fid_score(real_batch, fake_batch, feature=fid_feature))
 
     return {"cd": cd_by_horizon, "fid": fid_val, "num_windows": len(windows)}
 

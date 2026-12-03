@@ -32,25 +32,40 @@ def occupancy_iou(
     return (p & g).sum().item() / union
 
 
+def evaluate_bev_iou_thresholds(
+    predictor: OODPredictor, windows: Sequence[SceneWindow], thresholds: Sequence[float]
+) -> dict[float, dict[str, float]]:
+    """``evaluate_bev_iou`` for several cut-offs in one pass over the windows.
+
+    Each window is built and predicted once, which matters for ``LazySceneWindows``.
+    """
+    if len(windows) == 0:
+        raise ValueError("windows must not be empty")
+    per: dict[float, list[list[float]]] = {}
+    for win in windows:
+        _, pred_bev = predictor.predict_window(win)
+        for th in thresholds:
+            steps = per.setdefault(th, [[] for _ in range(win.gt_bev.shape[0])])
+            for step, (p, g) in enumerate(zip(pred_bev, win.gt_bev)):
+                value = occupancy_iou(p, g, th)
+                if value is not None:
+                    steps[step].append(value)
+    out: dict[float, dict[str, float]] = {}
+    for th in thresholds:
+        res = {}
+        for name, n in HORIZON_STEPS.items():
+            vals = per[th][n - 1]
+            res[name] = sum(vals) / len(vals) if vals else float("nan")
+        res["avg"] = sum(res[k] for k in HORIZON_STEPS) / len(HORIZON_STEPS)
+        out[th] = res
+    return out
+
+
 def evaluate_bev_iou(
     predictor: OODPredictor, windows: Sequence[SceneWindow], threshold: float = 0.5
 ) -> dict[str, float]:
     """Mean occupancy IoU at 1 s, 2 s, 3 s and their average (windows with empty maps skipped)."""
-    if not windows:
-        raise ValueError("windows must not be empty")
-    per_step: list[list[float]] = [[] for _ in range(windows[0].gt_bev.shape[0])]
-    for win in windows:
-        _, pred_bev = predictor.predict_window(win)
-        for step, (p, g) in enumerate(zip(pred_bev, win.gt_bev)):
-            value = occupancy_iou(p, g, threshold)
-            if value is not None:
-                per_step[step].append(value)
-    out = {}
-    for name, n in HORIZON_STEPS.items():
-        vals = per_step[n - 1]
-        out[name] = sum(vals) / len(vals) if vals else float("nan")
-    out["avg"] = sum(out[k] for k in HORIZON_STEPS) / len(HORIZON_STEPS)
-    return out
+    return evaluate_bev_iou_thresholds(predictor, windows, [threshold])[threshold]
 
 
 def tune_threshold(
@@ -64,4 +79,5 @@ def tune_threshold(
     several cells, and a fixed 0.5 cut-off punishes that; a deterministic baseline is
     insensitive to the cut-off. Tuning it per method on dev scenes keeps the comparison fair.
     """
-    return max(grid, key=lambda th: evaluate_bev_iou(predictor, windows, th)["avg"])
+    scores = evaluate_bev_iou_thresholds(predictor, windows, grid)
+    return max(grid, key=lambda th: scores[th]["avg"])

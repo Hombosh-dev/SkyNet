@@ -83,7 +83,7 @@ see [`data/README.md`](data/README.md).
 
 * **Location:** [`notebooks/BEVFusion_Encoder.ipynb`](notebooks/BEVFusion_Encoder.ipynb)
 * **Part 1 (sensor BEV):** automatically downloads and unpacks nuScenes mini if not present, runs the multimodal forward pass, verifies acceptance criteria, benchmarks baselines, and generates animated driving simulations.
-* **Part 2 (BEV world model):** needs only the JSON tables (mini is downloaded automatically; for trainval set `VERSION` and `NUSCENES_ROOT`).
+* **Part 2 (BEV world model):** needs only the JSON tables (mini is downloaded automatically; for trainval set `VERSION` and `NUSCENES_ROOT`). Windows are rendered lazily (`LazySceneWindows` + a `DataLoader`), so the ~27k trainval windows need a few GB of RAM, not ~115 GB; on Kaggle attach the `v1.0-trainval/` tables as a dataset and use *Save & Run All*.
 
 ---
 

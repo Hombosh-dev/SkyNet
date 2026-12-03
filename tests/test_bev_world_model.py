@@ -11,8 +11,22 @@ from skynet.baselines.bev import (
     constant_velocity_bev,
 )
 from skynet.data.nuscenes import NuScenesTables
-from skynet.eval.bev_metrics import evaluate_bev_iou, occupancy_iou, tune_threshold
-from skynet.eval.ood import BEVSpec, boxes_to_bev, evaluate_ood_shift, extract_scene_windows
+from skynet.eval.bev_metrics import (
+    evaluate_bev_iou,
+    evaluate_bev_iou_thresholds,
+    occupancy_iou,
+    tune_threshold,
+)
+from skynet.eval.ood import (
+    CLASS_TO_CHANNEL,
+    BEVSpec,
+    LazySceneWindows,
+    _grid_centers,
+    boxes_to_bev,
+    evaluate_ood_shift,
+    evaluate_predictor_windows,
+    extract_scene_windows,
+)
 from skynet.models.bev import (
     BEV_SPEC,
     BEVPredictor,
@@ -173,3 +187,83 @@ def test_constant_velocity_tracks_a_moving_agent(windows):
     pred = constant_velocity_bev(win, SPEC)
     assert pred.shape == win.gt_bev.shape
     assert pred.max() > 0.5
+
+
+def _full_grid_bev(boxes, spec):
+    """Reference rasteriser: every box evaluated on the whole grid (the pre-crop version)."""
+    bev = torch.zeros(spec.shape)
+    gx, gy = _grid_centers(spec)
+    soft = 0.35 * spec.resolution_m
+    for bx, by, length, width, yaw, cls in boxes.tolist():
+        if not (
+            spec.x_range[0] - length <= bx <= spec.x_range[1] + length
+            and spec.y_range[0] - width <= by <= spec.y_range[1] + width
+        ):
+            continue
+        dx, dy = gx - bx, gy - by
+        lx = math.cos(yaw) * dx + math.sin(yaw) * dy
+        ly = -math.sin(yaw) * dx + math.cos(yaw) * dy
+        margin = torch.maximum(lx.abs() - 0.5 * length, ly.abs() - 0.5 * width)
+        occ = torch.where(margin <= 3 * soft, torch.sigmoid(-margin / soft), torch.zeros(()))
+        ch = CLASS_TO_CHANNEL[int(cls)]
+        bev[ch] = torch.maximum(bev[ch], occ)
+    return bev
+
+
+def test_cropped_rasteriser_matches_the_full_grid():
+    gen = torch.Generator().manual_seed(1)
+    n = 200
+    boxes = torch.stack(
+        [
+            torch.rand(n, generator=gen) * 120 - 60,  # some boxes off or across the border
+            torch.rand(n, generator=gen) * 120 - 60,
+            torch.rand(n, generator=gen) * 12 + 0.3,
+            torch.rand(n, generator=gen) * 3 + 0.3,
+            torch.rand(n, generator=gen) * 2 * math.pi,
+            torch.randint(0, 5, (n,), generator=gen).float(),
+        ],
+        dim=1,
+    )
+    for spec in (BEV_SPEC, SPEC):
+        assert torch.allclose(boxes_to_bev(boxes, spec), _full_grid_bev(boxes, spec), atol=1e-6)
+
+
+def test_lazy_windows_equal_the_eager_ones(windows):
+    tables, wins = windows
+    lazy = LazySceneWindows(tables, ["scene-0103"], 3, 6, SPEC)
+    assert len(lazy) == len(wins)
+    assert [w.sample_token for w in lazy[1:3]] == [w.sample_token for w in wins[1:3]]
+    for eager, built in zip(wins, lazy):
+        assert eager.sample_token == built.sample_token
+        assert torch.equal(eager.past_bev, built.past_bev)
+        assert torch.equal(eager.gt_bev, built.gt_bev)
+        assert torch.equal(eager.past_agents, built.past_agents)
+    with pytest.raises(IndexError):
+        lazy[len(lazy)]
+
+
+def test_training_streams_lazy_windows(windows):
+    tables, _ = windows
+    lazy = LazySceneWindows(tables, ["scene-0103"], 3, 6, SPEC)
+    model = BEVWorldModel(width=8, depth=2)
+    history = train_world_model(
+        model,
+        lazy[:3],
+        LazySceneWindows(tables, ["scene-0103"], 3, 6, SPEC),
+        spec=SPEC,
+        epochs=2,
+        batch_size=2,
+    )
+    assert len(history["val_iou"]) >= 1
+    no_prior = BEVWorldModel(width=8, depth=2, use_prior=False)
+    train_world_model(no_prior, lazy, lazy, spec=SPEC, epochs=1, batch_size=3)
+
+
+def test_threshold_sweep_matches_single_runs_and_cd_keeps_no_maps(windows):
+    _, wins = windows
+    predictor = ConstantVelocityBEVPredictor(SPEC)
+    sweep = evaluate_bev_iou_thresholds(predictor, wins, (0.2, 0.5))
+    for th in (0.2, 0.5):
+        assert sweep[th] == pytest.approx(evaluate_bev_iou(predictor, wins, th), nan_ok=True)
+    res = evaluate_predictor_windows(predictor, wins, fid_feature=None)
+    assert res["fid"] is None and math.isfinite(res["cd"]["avg"])

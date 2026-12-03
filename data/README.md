@@ -56,7 +56,12 @@ sensor blobs, extract it so that `<root>/v1.0-trainval/sample.json` exists, and 
 `NUSCENES_ROOT=<root>`. Downloading needs a nuscenes.org account, so this cannot be automated
 (`find_or_download` fetches mini only). The official splits are
 `tables.split_scene_names("train")` / `("val")` (700 / 150 scenes,
-`src/skynet/data/splits.py`); `mini_train` / `mini_val` remain for mini. Raw
+`src/skynet/data/splits.py`); `mini_train` / `mini_val` remain for mini.
+
+On trainval build windows with `LazySceneWindows` (stores `(scene, t0)` and renders a window
+when read), not `extract_scene_windows`: at 0.5 m a window's rasters take 4.3 MB, so the
+~27k trainval windows would need ~115 GB up front. On Kaggle, upload the extracted
+`v1.0-trainval/` folder as a private dataset; the notebook finds it under `/kaggle/input`. Raw
 archives are never committed; their checksums go to `data/raw/CHECKSUMS.txt`.
 
 ## Personal data

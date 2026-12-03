@@ -19,6 +19,7 @@ from typing import Sequence
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+from torch.utils.data import DataLoader, Dataset
 
 from skynet.baselines.bev import constant_velocity_bev
 from skynet.eval.ood import BEVSpec, SceneWindow, bev_to_point_cloud
@@ -194,31 +195,76 @@ class BEVPredictor:
         return points, pred
 
 
+class WindowTensors(Dataset):
+    """``(past, future, prior)`` tensors of each window, rendered when the item is loaded.
+
+    Wrap a ``LazySceneWindows`` (or any window sequence) and feed it to a ``DataLoader``: only
+    the batches in flight are in memory, never the whole dataset. Without a prior the third
+    tensor is empty (``DataLoader`` cannot collate ``None``).
+    """
+
+    def __init__(
+        self, windows: Sequence[SceneWindow], spec: BEVSpec = BEV_SPEC, with_prior: bool = True
+    ):
+        self.windows = windows
+        self.spec = spec
+        self.with_prior = with_prior
+
+    def __len__(self) -> int:
+        return len(self.windows)
+
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        win = self.windows[i]
+        prior = constant_velocity_bev(win, self.spec) if self.with_prior else torch.empty(0)
+        return win.past_bev, win.gt_bev, prior
+
+
 def stack_windows(
     windows: Sequence[SceneWindow], spec: BEVSpec = BEV_SPEC, with_prior: bool = True
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    """``(past (W, P, C, H, W), future (W, N, C, H, W), prior or None)`` for a window list."""
-    past = torch.stack([w.past_bev for w in windows])
-    future = torch.stack([w.gt_bev for w in windows])
-    prior = None
-    if with_prior:
-        prior = torch.stack([constant_velocity_bev(w, spec) for w in windows])
+    """``(past (W, P, C, H, W), future (W, N, C, H, W), prior or None)`` for a few windows.
+
+    Everything ends up in memory: for tests and visualisation, not for a training set.
+    """
+    items = [WindowTensors(windows, spec, with_prior)[i] for i in range(len(windows))]
+    past = torch.stack([it[0] for it in items])
+    future = torch.stack([it[1] for it in items])
+    prior = torch.stack([it[2] for it in items]) if with_prior else None
     return past, future, prior
 
 
+def _loader(dataset, batch_size, shuffle, num_workers, seed) -> DataLoader:
+    gen = torch.Generator().manual_seed(seed)
+    return DataLoader(
+        dataset,
+        batch_size=batch_size,
+        shuffle=shuffle,
+        num_workers=num_workers,
+        generator=gen,
+        persistent_workers=num_workers > 0,
+        pin_memory=torch.cuda.is_available(),
+    )
+
+
+def _unpack(batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
+    past, future, prior = batch
+    return past, future, (prior if prior.numel() > 0 else None)
+
+
 @torch.no_grad()
-def _validate(model, data, device, bs: int, loss_kw: dict) -> tuple[float, float]:
-    """Mean loss and mean occupancy IoU on a stacked dataset."""
+def _validate(model, loader, device, loss_kw: dict) -> tuple[float, float]:
+    """Mean loss and mean occupancy IoU over a loader of windows."""
     model.eval()
-    past, future, prior = data
-    loss_sum, iou_sum = 0.0, 0.0
-    for i in range(0, len(past), bs):
-        pr = prior[i : i + bs].to(device) if prior is not None else None
-        logits = model(past[i : i + bs].to(device), pr)
-        fut = future[i : i + bs].to(device)
+    loss_sum, iou_sum, count = 0.0, 0.0, 0
+    for batch in loader:
+        past, future, prior = _unpack(batch)
+        pr = prior.to(device) if prior is not None else None
+        logits = model(past.to(device), pr)
+        fut = future.to(device)
         loss_sum += float(bev_loss(logits, fut, **loss_kw)) * len(logits)
         iou_sum += batch_iou(logits, fut) * len(logits)
-    return loss_sum / len(past), iou_sum / len(past)
+        count += len(logits)
+    return loss_sum / count, iou_sum / count
 
 
 def _rotate(tensors: Sequence[torch.Tensor], max_deg: float) -> list[torch.Tensor]:
@@ -242,11 +288,6 @@ def _rotate(tensors: Sequence[torch.Tensor], max_deg: float) -> list[torch.Tenso
     return out
 
 
-def _score(model, data, device, bs, loss_kw, monitor) -> tuple[float, None]:
-    loss, iou = _validate(model, data, device, bs, loss_kw)
-    return (-iou if monitor == "iou" else loss), None
-
-
 def train_world_model(
     model: BEVWorldModel,
     train_windows: Sequence[SceneWindow],
@@ -264,35 +305,44 @@ def train_world_model(
     monitor: str = "iou",
     rotate_deg: float = 180.0,
     weight_decay: float = 1e-2,
+    num_workers: int = 0,
+    log_every: int = 0,
 ) -> dict[str, list[float]]:
     """Train with random lateral flips and rotations (up to ``rotate_deg``).
 
-    The weights of the best epoch on ``val_windows`` are restored; epoch 0 (the untrained
-    model, i.e. its base map) is a candidate too.
+    The windows are streamed through a ``DataLoader`` (``num_workers`` processes render them),
+    so ``LazySceneWindows`` of the full v1.0-trainval fit in memory. The weights of the best
+    epoch on ``val_windows`` are restored; epoch 0 (the untrained model, i.e. its base map)
+    is a candidate too.
 
     ``monitor`` is ``"iou"`` (default: the metric we report) or ``"loss"``. Pass held-out
     *training* scenes as ``val_windows`` so that the test scenes never pick the epoch.
+    ``log_every > 0`` prints a line every that many epochs (for long background runs).
     """
     torch.manual_seed(seed)
     model.to(device)
-    train_past, train_future, train_prior = stack_windows(train_windows, spec, model.use_prior)
-    val_data = stack_windows(val_windows, spec, model.use_prior)
+    train_loader = _loader(
+        WindowTensors(train_windows, spec, model.use_prior), batch_size, True, num_workers, seed
+    )
+    val_loader = _loader(
+        WindowTensors(val_windows, spec, model.use_prior), batch_size, False, num_workers, seed
+    )
     loss_kw = {"iou_weight": iou_weight, "bce_weight": bce_weight, "pos_weight": pos_weight}
     optim = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(optim, T_max=epochs)
 
+    def score(val: float, val_iou: float) -> float:
+        return -val_iou if monitor == "iou" else val
+
     history: dict[str, list[float]] = {"train": [], "val": [], "val_iou": []}
     # epoch 0 = the untrained model, i.e. its base map (the prior or persistence)
-    best, _ = _score(model, val_data, device, batch_size, loss_kw, monitor)
+    best = score(*_validate(model, val_loader, device, loss_kw))
     best_state, stale = copy.deepcopy(model.state_dict()), 0
-    for _ in range(epochs):
+    for epoch in range(1, epochs + 1):
         model.train()
-        order = torch.randperm(len(train_past))
-        running = 0.0
-        for i in range(0, len(order), batch_size):
-            idx = order[i : i + batch_size]
-            past, future = train_past[idx], train_future[idx]
-            prior = train_prior[idx] if train_prior is not None else None
+        running, seen = 0.0, 0
+        for batch in train_loader:
+            past, future, prior = _unpack(batch)
             if rotate_deg > 0 and past.shape[-1] == past.shape[-2]:
                 parts = _rotate([past, future] + ([prior] if prior is not None else []), rotate_deg)
                 past, future = parts[0], parts[1]
@@ -305,15 +355,20 @@ def train_world_model(
             optim.zero_grad()
             loss.backward()
             optim.step()
-            running += loss.item() * len(idx)
+            running += loss.item() * len(past)
+            seen += len(past)
         sched.step()
-        history["train"].append(running / len(order))
-        val, val_iou = _validate(model, val_data, device, batch_size, loss_kw)
+        history["train"].append(running / seen)
+        val, val_iou = _validate(model, val_loader, device, loss_kw)
         history["val"].append(val)
         history["val_iou"].append(val_iou)
-        score = -val_iou if monitor == "iou" else val
-        if score < best:
-            best, best_state, stale = score, copy.deepcopy(model.state_dict()), 0
+        if log_every and epoch % log_every == 0:
+            print(
+                f"epoch {epoch}: train {running / seen:.4f}  dev {val:.4f}  dev IoU {val_iou:.4f}",
+                flush=True,
+            )
+        if score(val, val_iou) < best:
+            best, best_state, stale = score(val, val_iou), copy.deepcopy(model.state_dict()), 0
         else:
             stale += 1
             if stale >= patience:
