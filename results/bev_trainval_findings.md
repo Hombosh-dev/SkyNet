@@ -1,0 +1,90 @@
+# BEV World Model on `v1.0-trainval`: Runs, Findings & Execution Notes
+
+Summary of the full `nuScenes v1.0-trainval` runs of Part 2 (`BEVWorldModel`) on Kaggle Tesla T4, root-cause diagnosis of why the learned model has not yet outperformed Constant Velocity on the final test metric, and concrete fixes for the next iteration.
+
+---
+
+## 1. Setup & Data Split
+
+- **Dataset:** `v1.0-trainval_meta` (JSON tables only, 850 scenes total)
+- **Splits (`P=3`, `N=6`, `BEVSpec(resolution_m=0.5)`, `3 × 200 × 200` grid, `SEED=42`):**
+  - `train`: 650 scenes / **20,907 windows**
+  - `dev`: 50 held-out train scenes / **1,623 windows** (used for early stopping and `tune_threshold`)
+  - `test` (`val`): 150 scenes / **4,819 windows**
+- **Model:** `BEVWorldModel(past_frames=3, future_frames=6, width=32, depth=4)` (~7.86M parameters), `batch_size=16`, `num_workers=4`, `LazySceneWindows` + `WindowTensors` streamed via `DataLoader`.
+- **Hardware:** Kaggle Tesla T4 (14.56 GB VRAM). Memory stayed well within limits throughout both runs (~3 hours for Run 1, ~6.2 hours for Run 2).
+
+---
+
+## 2. Benchmark Results on `val` (4,819 windows)
+
+| Method / Run | `cut-off` | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ | CD avg (m) ↓ |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|
+| **Persistence** | 0.1 | 0.595 | 0.512 | 0.460 | 0.522 | 5.781 |
+| **Constant velocity** | 0.1 | **0.806** | **0.644** | **0.529** | **0.660** | **3.863** |
+| **Run 1: `BEVWorldModel` (`flow=False`, `lr=3e-4`, `rotate_deg=180`)** | 0.1 | 0.806 | 0.644 | 0.529 | 0.660 | 3.863 |
+| **Run 2: `BEVWorldModel` (`flow=True`, `lr=1e-4`, `rotate_deg=0`)** | 0.1 | 0.646 | 0.548 | 0.471 | 0.555 | 3.924 |
+
+---
+
+## 3. Training Logs Summary
+
+### Run 1: `flow=False` (default residual logits, `lr=3e-4`, `rotate_deg=180.0`, `patience=6`)
+- Runtime: ~3.0 hours (`10,808 s`).
+- Stopped early at epoch 6 and **reverted to Epoch 0 weights** (= exact Constant Velocity prior):
+
+| Epoch | `train loss` | `dev loss` | `dev IoU @ 0.3` |
+|:---:|:---:|:---:|:---:|
+| 1 | 0.5116 | 0.5692 | 0.4072 |
+| 2 | 0.4940 | 0.5608 | 0.4200 |
+| 3 | 0.4912 | 0.5582 | 0.4188 |
+| 4 | 0.4903 | 0.5583 | 0.4119 |
+| 5 | 0.4891 | 0.5571 | 0.4173 |
+| 6 | 0.4888 | 0.5573 | 0.4215 |
+
+*(With `flow=False`, `soft-IoU` blurs uncertain moving-agent probabilities across multiple cells, causing `dev IoU @ 0.3` to drop below Epoch 0.)*
+
+### Run 2: `flow=True` (warping prior, `lr=1e-4`, `rotate_deg=0.0`, `epochs=15`, `patience=6`)
+- Runtime: ~6.2 hours (`22,434 s`).
+- **Trained cleanly and beat Epoch 0 on both `dev loss` and `dev IoU @ 0.3`:**
+
+| Epoch | `train loss` | `dev loss` | `dev IoU @ 0.3` |
+|:---:|:---:|:---:|:---:|
+| 0 (prior) | — | 0.6576 | 0.4356 |
+| 1 | 0.5173 | 0.6216 | 0.4391 |
+| 2 | 0.5082 | 0.6175 | 0.4469 |
+| 4 | 0.5042 | 0.6120 | 0.4551 |
+| 5 | 0.5027 | 0.6112 | 0.4559 |
+| 8 | 0.4982 | 0.6083 | 0.4577 |
+| **9 (best IoU)** | **0.4968** | **0.6073** | **0.4580** |
+| 10 (best loss) | 0.4955 | 0.6067 | 0.4558 |
+| 15 | 0.4911 | 0.6074 | 0.4554 |
+
+---
+
+## 4. Root-Cause Diagnosis
+
+### A. Threshold & Loss Mismatch Causes Box Dilation (`IoU @ 0.1` drops even when `dev IoU @ 0.3` improves)
+1. In `src/skynet/models/bev/world_model.py`, `batch_iou` evaluates:
+   - `pred = torch.sigmoid(logits).max(dim=2).values >= 0.3`
+   - `gt = target.max(dim=2).values >= 0.1`
+2. In `src/skynet/eval/ood.py`, `boxes_to_bev` renders soft edges (`soft_scale = 0.35 * resolution_m`, cut off at `3.0 * soft_scale`). Thus box fringes lie between `0.05` and `0.30`.
+3. To make `pred >= 0.3` cover `gt >= 0.1` (and maximize `bev_loss` soft Jaccard against `target`), `BEVWorldModel` with `flow=True` learns an outward flow field that **dilates every agent box by ~1 cell** (confirmed visually in the qualitative forecast plot).
+4. On `dev IoU @ 0.3`, dilation looks like a `+2.2%` gain (`0.4356 -> 0.4580`). However, `tune_threshold` in `src/skynet/eval/bev_metrics.py` searches `grid = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)` and selects `0.1` (because `gt_threshold = 0.1` in `occupancy_iou` matches the prior best at `0.1`). At `cut-off = 0.1`, those dilated boxes produce bloated footprints around static and moving vehicles, dropping test `IoU @ 1s` from `0.806` to `0.646` (`IoU Avg: 0.660 -> 0.555`), while `CD avg` remains close (`3.924 m` vs `3.863 m`).
+
+### B. Packaging / Notebook Execution Bugs Found on Kaggle
+1. **`skynet.__file__` is `None` in fresh environments:** `src/skynet/` has no `__init__.py`, so Python imports it as a PEP 420 namespace package. Cell 1 of Part 2 in `notebooks/BEVFusion_Encoder.ipynb` calls `os.path.dirname(skynet.__file__)`, which raises `TypeError: expected str, bytes or os.PathLike object, not NoneType`.
+   - **Fix:** Add an empty `src/skynet/__init__.py` (or use `skynet.__file__ or list(skynet.__path__)[0]` in the notebook).
+2. **Missing `kernelspec` in `notebooks/BEVFusion_Encoder.ipynb`:** Exported Colab metadata omits `metadata.kernelspec`, causing Kaggle `papermill` execution to fail with `ValueError: No kernel name found in notebook and no override provided.`
+   - **Fix:** Add `"kernelspec": {"display_name": "Python 3", "language": "python", "name": "python3"}` to notebook metadata.
+3. **Part 1 bottleneck on full `v1.0-trainval`:** In Part 1 (`EgoPlanner`), single-threaded keyframe encoding (`23,230` train + `~5,000` val samples reading 6 JPEGs + LiDAR per sample) runs at `>1.45 s/sample` on Kaggle (`>11 h` for Part 1 alone), preventing Part 2 from starting within Kaggle's 12-hour session limit when run in the same notebook. Running Part 2 standalone with only `v1.0-trainval_meta` takes ~3–6 h.
+
+---
+
+## 5. Recommended Next Steps for `v4`
+
+1. **Align thresholds across loss, validation, and test (`src/skynet/models/bev/world_model.py`, `src/skynet/eval/bev_metrics.py`):**
+   - Use the **same** occupancy threshold for `pred` and `gt` (e.g., `0.5` at `0.5 m` resolution — per the docstring in `world_model.py`, 99% of pedestrians survive `0.5` at `0.5 m` cells — or consistent `0.1` / `0.1`), and align `batch_iou` with `evaluate_bev_iou` so checkpoint selection optimizes the actual test metric instead of rewarding box dilation.
+   - In `bev_loss`, binarize or sharpen `target` (e.g. `(target >= gt_threshold).float()` for the Jaccard term) so soft box edges don't incentivize expanding static vehicles.
+2. **Regularize `flow` (`flow=True`):** Add a small L2 penalty on `flow` (e.g. `1e-3 * flow.pow(2).mean()`) so static background / parked cars keep near-zero flow and only genuine non-linear motion (turns, braking, acceleration) moves.
+3. **Fix packaging & notebook metadata:** Add `src/skynet/__init__.py` and `kernelspec` in `notebooks/BEVFusion_Encoder.ipynb`.
