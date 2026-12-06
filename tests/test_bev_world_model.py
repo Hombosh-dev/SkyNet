@@ -35,7 +35,7 @@ from skynet.models.bev import (
     bev_loss,
     train_world_model,
 )
-from skynet.models.bev.world_model import _rotate, stack_windows
+from skynet.models.bev.world_model import OCC_THRESHOLD, _rotate, stack_windows
 
 SPEC = BEVSpec(x_range=(-20.0, 60.0), y_range=(-20.0, 20.0), resolution_m=1.0)
 
@@ -50,19 +50,19 @@ def windows(make_nuscenes):
 def test_untrained_model_reproduces_its_base_map(windows):
     _, wins = windows
     past, _, prior = stack_windows(wins[:2], SPEC)
-    eps = 1e-3
 
+    # the base map keeps the prior's occupied cells: prior >= 0.1 is exactly p >= 0.5
     with_prior = BEVWorldModel(width=8, depth=2).eval()
     with torch.no_grad():
         pred = torch.sigmoid(with_prior(past, prior))
     assert pred.shape == (2, 6, 3, SPEC.height, SPEC.width)
-    assert torch.allclose(pred, prior.clamp(eps, 1 - eps), atol=1e-5)
+    assert torch.equal(pred >= 0.5, prior >= OCC_THRESHOLD)
 
     no_prior = BEVWorldModel(width=8, depth=2, use_prior=False).eval()
     with torch.no_grad():
         pred = torch.sigmoid(no_prior(past))
-    last = past[:, -1].clamp(eps, 1 - eps).unsqueeze(1).expand_as(pred)
-    assert torch.allclose(pred, last, atol=1e-5)
+    last = (past[:, -1] >= OCC_THRESHOLD).unsqueeze(1).expand_as(pred)
+    assert torch.equal(pred >= 0.5, last)
 
 
 def test_flow_model_with_zero_flow_is_the_prior(windows):
@@ -71,7 +71,7 @@ def test_flow_model_with_zero_flow_is_the_prior(windows):
     model = BEVWorldModel(width=8, depth=2, flow=True).eval()
     with torch.no_grad():
         pred = torch.sigmoid(model(past, prior))
-    assert torch.allclose(pred, prior.clamp(1e-3, 1 - 1e-3), atol=1e-4)
+    assert torch.equal(pred >= 0.5, prior >= OCC_THRESHOLD)
     with pytest.raises(ValueError):
         BEVWorldModel(use_prior=False, flow=True)
 
@@ -89,6 +89,20 @@ def test_bev_loss_prefers_the_right_map():
     good = (target * 2 - 1) * 6
     assert bev_loss(good, target) < bev_loss(-good, target)
     assert batch_iou(torch.cat([good] * 6, dim=1), torch.cat([target] * 6, dim=1)) == 1.0
+
+
+def test_loss_and_validation_ignore_the_soft_box_edge():
+    """Targets are binarised at the occupancy threshold, so growing a box earns nothing."""
+    target = torch.zeros(1, 6, 3, 12, 12)
+    target[..., 4:8, 4:8] = 1.0
+    target[..., 3, 4:8] = 0.05  # the soft fringe of the box: below the threshold, so empty
+    exact = (target >= OCC_THRESHOLD).float()
+    dilated = exact.clone()
+    dilated[..., 3, 4:8] = 1.0
+    to_logits = lambda occ: (occ * 2 - 1) * 6  # noqa: E731
+    assert bev_loss(to_logits(exact), target) < bev_loss(to_logits(dilated), target)
+    assert batch_iou(to_logits(exact), target) == 1.0
+    assert batch_iou(to_logits(dilated), target) < 1.0
 
 
 def test_rotation_augmentation_keeps_shapes_and_moves_the_same_way():

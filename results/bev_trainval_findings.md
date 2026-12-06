@@ -88,3 +88,27 @@ Summary of the full `nuScenes v1.0-trainval` runs of Part 2 (`BEVWorldModel`) on
    - In `bev_loss`, binarize or sharpen `target` (e.g. `(target >= gt_threshold).float()` for the Jaccard term) so soft box edges don't incentivize expanding static vehicles.
 2. **Regularize `flow` (`flow=True`):** Add a small L2 penalty on `flow` (e.g. `1e-3 * flow.pow(2).mean()`) so static background / parked cars keep near-zero flow and only genuine non-linear motion (turns, braking, acceleration) moves.
 3. **Fix packaging & notebook metadata:** Add `src/skynet/__init__.py` and `kernelspec` in `notebooks/BEVFusion_Encoder.ipynb`.
+
+---
+
+## 6. Fix applied (branch `fix/bev-aligned-thresholds`)
+
+Diagnosis in section 4A confirmed and reproduced on `v1.0-mini` with the previous code: the
+constant-velocity map covers only 61% of the ground-truth area when cut at 0.3 (ground truth at
+0.1), `flow=True` raised dev IoU @ 0.3 (0.549 -> 0.56) yet scored 0.696 on test at the tuned
+cut-off, below constant velocity (0.723); `flow=False` lost dev IoU every epoch.
+
+Changes (`src/skynet/models/bev/world_model.py`):
+
+- One occupancy definition: ground truth occupied at >= `OCC_THRESHOLD` (0.1), prediction occupied
+  at p >= 0.5. The base map is shifted so p = 0.5 is the prior's 0.1 level, so an untrained model
+  gives exactly the constant-velocity cells at the 0.1 cut-off.
+- `bev_loss` and `batch_iou` binarise the target at 0.1 and cut predictions at 0.5, so growing a box
+  earns nothing and checkpoint selection optimises the test metric.
+- `src/skynet/__init__.py` added (`skynet.__file__` was `None`); `kernelspec` added to the notebook.
+
+Check on mini (same split, same seeds): predicted area / ground-truth area = 1.0 (no dilation);
+test IoU avg 0.723 for both `flow=False` and `flow=True`, i.e. level with constant velocity at its
+best cut-off instead of below it. Mini (~130 training windows) cannot show a gain over constant
+velocity; that needs a trainval rerun. The optional L2 penalty on `flow` (section 5.2) was not
+added: it is only worth trying if the aligned metric still shows dilation on trainval.

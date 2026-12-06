@@ -8,6 +8,14 @@ move and the network only has to predict the motion of agents.
 The network predicts a residual in logit space on top of its base map (the prior, or the last
 observed frame when there is none) and its last layer starts at zero, so an untrained model
 reproduces that base map exactly and training can only improve on it.
+
+One occupancy definition runs through the model, the loss and the metric: a cell is occupied
+if the ground truth is >= ``OCC_THRESHOLD`` (0.1, where the soft edge of a box ends) and a
+prediction is occupied at probability 0.5. The base map is shifted so that its 0.5 level is
+that 0.1 level (the untrained model's occupied cells are the constant-velocity cells at the
+0.1 cut-off), and the loss and ``batch_iou`` use the same binarised ground truth. With a
+0.3 cut-off on the prediction against 0.1 on the ground truth, the best "improvement" is to
+grow every box a little, which looks better on dev and is worse on the test cut-off.
 """
 
 from __future__ import annotations
@@ -22,9 +30,18 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
 from skynet.baselines.bev import constant_velocity_bev
+from skynet.eval.bev_metrics import GT_THRESHOLD
 from skynet.eval.ood import BEVSpec, SceneWindow, bev_to_point_cloud
 
 EPS = 1e-3
+OCC_THRESHOLD = GT_THRESHOLD  # ground-truth cells at or above this are occupied
+_BASE_SHIFT = math.log(OCC_THRESHOLD / (1.0 - OCC_THRESHOLD))  # logit(OCC_THRESHOLD)
+
+
+def _base_logits(prob: torch.Tensor) -> torch.Tensor:
+    """Logits of a soft occupancy map, shifted so that ``OCC_THRESHOLD`` maps to p = 0.5."""
+    return torch.logit(prob.clamp(EPS, 1.0 - EPS)) - _BASE_SHIFT
+
 
 # The BEV grid of the world model: 100 x 100 m at 0.5 m cells (same cell size as the
 # BEVFusion encoder). With 1 m cells 59% of pedestrians never fill a cell centre and vanish at
@@ -109,7 +126,7 @@ class BEVWorldModel(nn.Module):
             base = prior
         else:
             base = past[:, -1:].expand(-1, self.future_frames, -1, -1, -1)
-        return torch.logit(base.clamp(EPS, 1.0 - EPS)) + delta
+        return _base_logits(base) + delta
 
     @staticmethod
     def _warp(prior: torch.Tensor, flow: torch.Tensor) -> torch.Tensor:
@@ -133,7 +150,7 @@ class BEVWorldModel(nn.Module):
             padding_mode="zeros",
             align_corners=False,
         ).reshape(batch, steps, ch, height, width)
-        return torch.logit(warped.clamp(EPS, 1.0 - EPS))
+        return _base_logits(warped)
 
 
 def bev_loss(
@@ -145,10 +162,13 @@ def bev_loss(
 ) -> torch.Tensor:
     """Soft-IoU of the union occupancy map (what the IoU metric measures) plus a little BCE.
 
+    ``target`` (soft box maps) is binarised at ``OCC_THRESHOLD`` first, like the metric does.
+
     BCE alone, or with a per-class Dice, rewards blurred probabilities: they lower the loss
     but disappear at the 0.5 threshold and the IoU drops. The soft Jaccard of the union over
     classes is aligned with the metric; the BCE term only keeps the gradients well behaved.
     """
+    target = (target >= OCC_THRESHOLD).to(logits.dtype)  # the soft box edge is not a target
     weight = torch.tensor(pos_weight, device=logits.device)
     bce = F.binary_cross_entropy_with_logits(logits, target, pos_weight=weight)
     prob = torch.sigmoid(logits).max(dim=2).values  # (B, N, H, W)
@@ -161,7 +181,10 @@ def bev_loss(
 
 @torch.no_grad()
 def batch_iou(
-    logits: torch.Tensor, target: torch.Tensor, threshold: float = 0.3, gt_threshold: float = 0.1
+    logits: torch.Tensor,
+    target: torch.Tensor,
+    threshold: float = 0.5,
+    gt_threshold: float = OCC_THRESHOLD,
 ) -> float:
     """Mean occupancy IoU over the batch and the steps at 1 s, 2 s and 3 s (steps 2, 4, 6)."""
     pred = torch.sigmoid(logits).max(dim=2).values >= threshold
@@ -191,7 +214,7 @@ class BEVPredictor:
         if self.model.use_prior:
             prior = constant_velocity_bev(window, self.spec).unsqueeze(0).to(self.device)
         pred = torch.sigmoid(self.model(past, prior))[0].cpu()
-        points = [bev_to_point_cloud(frame, self.spec) for frame in pred]
+        points = [bev_to_point_cloud(frame, self.spec, threshold=0.5) for frame in pred]
         return points, pred
 
 
