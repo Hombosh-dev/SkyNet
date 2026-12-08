@@ -1,13 +1,16 @@
 """Offline tests for the BEV world model, its baselines and the occupancy metric."""
 
+import dataclasses
 import math
 
 import pytest
 import torch
 
 from skynet.baselines.bev import (
+    ConstantTurnBEVPredictor,
     ConstantVelocityBEVPredictor,
     PersistencePredictor,
+    constant_turn_bev,
     constant_velocity_bev,
 )
 from skynet.data.nuscenes import NuScenesTables
@@ -281,3 +284,41 @@ def test_threshold_sweep_matches_single_runs_and_cd_keeps_no_maps(windows):
         assert sweep[th] == pytest.approx(evaluate_bev_iou(predictor, wins, th), nan_ok=True)
     res = evaluate_predictor_windows(predictor, wins, fid_feature=None)
     assert res["fid"] is None and math.isfinite(res["cd"]["avg"])
+
+
+def _one_agent(window, speed, yaw_before, yaw_now):
+    """The window with a single vehicle at the origin heading ``yaw_now``."""
+    past = torch.zeros(1, 3, 9)
+    for k, yaw in ((1, yaw_before), (2, yaw_now)):
+        v = (speed * math.cos(yaw), speed * math.sin(yaw))
+        past[0, k] = torch.tensor([0, 0, 4.0, 2.0, math.sin(yaw), math.cos(yaw), *v, 0])
+    return dataclasses.replace(window, past_agents=past, past_valid=torch.ones(1, 3).bool())
+
+
+def test_turn_prior_curves_a_turning_car_and_freezes_jitter(windows):
+    _, wins = windows
+
+    def centre_y(frames):
+        rows, cols = torch.nonzero(frames[-1][0] >= 0.5, as_tuple=True)
+        return float(SPEC.y_range[0] + (cols.float().mean() + 0.5) * SPEC.resolution_m)
+
+    straight = _one_agent(wins[0], 8.0, 0.0, 0.0)
+    assert torch.allclose(
+        constant_turn_bev(straight, SPEC), constant_velocity_bev(straight, SPEC), atol=1e-4
+    )
+    turning = _one_agent(wins[0], 8.0, -0.1, 0.0)  # +0.2 rad/s
+    assert centre_y(constant_turn_bev(turning, SPEC)) > 2.0
+    assert abs(centre_y(constant_velocity_bev(turning, SPEC))) < 0.6
+    jitter = constant_turn_bev(_one_agent(wins[0], 0.5, 0.0, 0.0), SPEC)
+    assert torch.equal(jitter[0], jitter[-1])
+
+
+def test_model_uses_the_prior_it_was_built_with(windows):
+    _, wins = windows
+    model = BEVWorldModel(width=8, depth=2, prior_kind="ctrv")
+    _, pred = BEVPredictor(model, SPEC).predict_window(wins[0])
+    base = ConstantTurnBEVPredictor(SPEC).predict_window(wins[0])[1]
+    assert torch.equal(pred >= 0.5, base >= OCC_THRESHOLD)
+    train_world_model(model, wins[:2], wins[2:3], spec=SPEC, epochs=1, batch_size=2)
+    with pytest.raises(ValueError):
+        BEVWorldModel(prior_kind="magic")

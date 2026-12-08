@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
-from skynet.baselines.bev import constant_velocity_bev
+from skynet.baselines.bev import PRIORS
 from skynet.eval.bev_metrics import GT_THRESHOLD
 from skynet.eval.ood import BEVSpec, SceneWindow, bev_to_point_cloud
 
@@ -76,6 +76,7 @@ class BEVWorldModel(nn.Module):
         depth: int = 4,
         use_prior: bool = True,
         flow: bool = False,
+        prior_kind: str = "cv",
     ):
         super().__init__()
         self.past_frames = past_frames
@@ -83,6 +84,9 @@ class BEVWorldModel(nn.Module):
         self.channels = channels
         self.use_prior = use_prior
         self.flow = flow
+        if prior_kind not in PRIORS:
+            raise ValueError(f"prior_kind must be one of {sorted(PRIORS)}, got {prior_kind!r}")
+        self.prior_kind = prior_kind  # which forecast the caller must pass as ``prior``
         if flow and not use_prior:
             raise ValueError("flow=True warps the prior forecast, so use_prior must be True")
         in_ch = (past_frames + (future_frames if use_prior else 0)) * channels
@@ -212,7 +216,7 @@ class BEVPredictor:
         past = window.past_bev.unsqueeze(0).to(self.device)
         prior = None
         if self.model.use_prior:
-            prior = constant_velocity_bev(window, self.spec).unsqueeze(0).to(self.device)
+            prior = PRIORS[self.model.prior_kind](window, self.spec).unsqueeze(0).to(self.device)
         pred = torch.sigmoid(self.model(past, prior))[0].cpu()
         points = [bev_to_point_cloud(frame, self.spec, threshold=0.5) for frame in pred]
         return points, pred
@@ -227,18 +231,25 @@ class WindowTensors(Dataset):
     """
 
     def __init__(
-        self, windows: Sequence[SceneWindow], spec: BEVSpec = BEV_SPEC, with_prior: bool = True
+        self,
+        windows: Sequence[SceneWindow],
+        spec: BEVSpec = BEV_SPEC,
+        with_prior: bool = True,
+        prior_kind: str = "cv",
     ):
         self.windows = windows
         self.spec = spec
         self.with_prior = with_prior
+        self.prior_kind = prior_kind
 
     def __len__(self) -> int:
         return len(self.windows)
 
     def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         win = self.windows[i]
-        prior = constant_velocity_bev(win, self.spec) if self.with_prior else torch.empty(0)
+        prior = torch.empty(0)
+        if self.with_prior:
+            prior = PRIORS[self.prior_kind](win, self.spec)
         return win.past_bev, win.gt_bev, prior
 
 
@@ -345,10 +356,18 @@ def train_world_model(
     torch.manual_seed(seed)
     model.to(device)
     train_loader = _loader(
-        WindowTensors(train_windows, spec, model.use_prior), batch_size, True, num_workers, seed
+        WindowTensors(train_windows, spec, model.use_prior, model.prior_kind),
+        batch_size,
+        True,
+        num_workers,
+        seed,
     )
     val_loader = _loader(
-        WindowTensors(val_windows, spec, model.use_prior), batch_size, False, num_workers, seed
+        WindowTensors(val_windows, spec, model.use_prior, model.prior_kind),
+        batch_size,
+        False,
+        num_workers,
+        seed,
     )
     loss_kw = {"iou_weight": iou_weight, "bce_weight": bce_weight, "pos_weight": pos_weight}
     optim = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)

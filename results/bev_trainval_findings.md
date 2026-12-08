@@ -112,3 +112,20 @@ test IoU avg 0.723 for both `flow=False` and `flow=True`, i.e. level with consta
 best cut-off instead of below it. Mini (~130 training windows) cannot show a gain over constant
 velocity; that needs a trainval rerun. The optional L2 penalty on `flow` (section 5.2) was not
 added: it is only worth trying if the aligned metric still shows dilation on trainval.
+
+---
+
+## 7. Stronger motion prior: constant turn + still (branch `feat/bev-turn-prior`)
+
+No training involved. A moving vehicle keeps its last yaw rate and agents slower than 0.8 m/s
+are held still (parameters chosen on `mini_train`). Occupancy IoU avg at cut-off 0.1:
+
+| Prior | `mini_train` | `mini_val` |
+|---|---|---|
+| Constant velocity | 0.625 | 0.723 |
+| Constant turn + still | 0.633 | 0.737 |
+
+It is a baseline in its own right (`ConstantTurnBEVPredictor`), so the learned model has to beat
+it too, and an opt-in prior for the model (`BEVWorldModel(prior_kind="ctrv")`, the notebook's
+default). Not yet measured on trainval. Older checkpoints were trained on `"cv"` (the class
+default) and must be loaded with it.
