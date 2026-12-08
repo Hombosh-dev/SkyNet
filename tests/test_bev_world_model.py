@@ -15,6 +15,7 @@ from skynet.baselines.bev import (
 )
 from skynet.data.nuscenes import NuScenesTables
 from skynet.eval.bev_metrics import (
+    ThresholdedPredictor,
     evaluate_bev_iou,
     evaluate_bev_iou_thresholds,
     occupancy_iou,
@@ -322,3 +323,17 @@ def test_model_uses_the_prior_it_was_built_with(windows):
     train_world_model(model, wins[:2], wins[2:3], spec=SPEC, epochs=1, batch_size=2)
     with pytest.raises(ValueError):
         BEVWorldModel(prior_kind="magic")
+
+
+def test_thresholded_predictor_cuts_clouds_at_its_threshold():
+    spec = BEVSpec(x_range=(-4.0, 4.0), y_range=(-4.0, 4.0), resolution_m=1.0)
+    pred = torch.zeros(6, 3, 8, 8)
+    pred[:, 0, 1, 1], pred[:, 0, 5, 5] = 0.2, 0.9
+
+    class Fixed:
+        def predict_window(self, window):
+            return [], pred
+
+    low, _ = ThresholdedPredictor(Fixed(), 0.1, spec).predict_window(None)
+    high, _ = ThresholdedPredictor(Fixed(), 0.5, spec).predict_window(None)
+    assert len(low[0]) == 2 and len(high[0]) == 1

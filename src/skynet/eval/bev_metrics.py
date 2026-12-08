@@ -6,10 +6,11 @@ from typing import Sequence
 
 import torch
 
-from skynet.eval.ood import OODPredictor, SceneWindow
+from skynet.eval.ood import BEVSpec, OODPredictor, SceneWindow, bev_to_point_cloud
 from skynet.eval.planning_metrics import HORIZON_STEPS
 
 GT_THRESHOLD = 0.1  # a cell is occupied in the ground truth if any box touches it
+THRESHOLD_GRID = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6)  # cut-offs a prediction is tuned over
 
 
 def occupancy_iou(
@@ -71,7 +72,7 @@ def evaluate_bev_iou(
 def tune_threshold(
     predictor: OODPredictor,
     windows: Sequence[SceneWindow],
-    grid: Sequence[float] = (0.1, 0.2, 0.3, 0.4, 0.5, 0.6),
+    grid: Sequence[float] = THRESHOLD_GRID,
 ) -> float:
     """Occupancy threshold with the best average IoU on ``windows`` (use held-out dev scenes).
 
@@ -81,3 +82,20 @@ def tune_threshold(
     """
     scores = evaluate_bev_iou_thresholds(predictor, windows, grid)
     return max(grid, key=lambda th: scores[th]["avg"])
+
+
+class ThresholdedPredictor:
+    """``predictor`` with its point clouds cut at ``threshold``.
+
+    Chamfer Distance then sees the same occupied cells as the IoU at that cut-off. Without
+    this, each predictor cuts its clouds at a level of its own and CD is not comparable.
+    """
+
+    def __init__(self, predictor: OODPredictor, threshold: float, spec: BEVSpec):
+        self.predictor = predictor
+        self.threshold = threshold
+        self.spec = spec
+
+    def predict_window(self, window: SceneWindow) -> tuple[list[torch.Tensor], torch.Tensor]:
+        _, pred = self.predictor.predict_window(window)
+        return [bev_to_point_cloud(f, self.spec, threshold=self.threshold) for f in pred], pred

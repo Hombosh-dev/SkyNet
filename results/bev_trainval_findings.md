@@ -129,3 +129,16 @@ It is a baseline in its own right (`ConstantTurnBEVPredictor`), so the learned m
 it too, and an opt-in prior for the model (`BEVWorldModel(prior_kind="ctrv")`, the notebook's
 default). Not yet measured on trainval. Older checkpoints were trained on `"cv"` (the class
 default) and must be loaded with it.
+
+## 8. Epoch selection and Chamfer cut-off
+
+First trainval run on the turn prior (6 epochs, early stop): IoU avg 0.675, equal to the prior,
+because epoch 0 was restored.
+
+- Epochs were selected by dev IoU at a fixed 0.5, while the final score tunes the cut-off on dev.
+  The earlier `cv` model was best at 0.2. Selection now takes the best cut-off of the same grid.
+  Whether this lets the model beat 0.675 is **not yet measured**.
+- CD used a different cut-off per predictor, so the model's 3.720 m vs the prior's 3.819 m was not
+  a training gain. All clouds are now cut at the method's tuned cut-off (`ThresholdedPredictor`).
+  CD numbers in the sections above were computed the old way.
+- Trainval: 18 epochs (was 24) and patience 10 (was 6), to leave room under Kaggle's 12 h limit.

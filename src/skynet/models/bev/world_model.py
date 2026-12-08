@@ -30,7 +30,7 @@ import torch.nn.functional as F
 from torch.utils.data import DataLoader, Dataset
 
 from skynet.baselines.bev import PRIORS
-from skynet.eval.bev_metrics import GT_THRESHOLD
+from skynet.eval.bev_metrics import GT_THRESHOLD, THRESHOLD_GRID
 from skynet.eval.ood import BEVSpec, SceneWindow, bev_to_point_cloud
 
 EPS = 1e-3
@@ -287,18 +287,25 @@ def _unpack(batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
 
 @torch.no_grad()
 def _validate(model, loader, device, loss_kw: dict) -> tuple[float, float]:
-    """Mean loss and mean occupancy IoU over a loader of windows."""
+    """Mean loss and occupancy IoU over a loader of windows.
+
+    The IoU is taken at the best cut-off of ``THRESHOLD_GRID``, as the final evaluation does
+    (``tune_threshold``). At a fixed 0.5 an epoch whose probabilities are only better ranked
+    looks worse than the untrained model and is thrown away.
+    """
     model.eval()
-    loss_sum, iou_sum, count = 0.0, 0.0, 0
+    loss_sum, count = 0.0, 0
+    iou_sums = [0.0] * len(THRESHOLD_GRID)
     for batch in loader:
         past, future, prior = _unpack(batch)
         pr = prior.to(device) if prior is not None else None
         logits = model(past.to(device), pr)
         fut = future.to(device)
         loss_sum += float(bev_loss(logits, fut, **loss_kw)) * len(logits)
-        iou_sum += batch_iou(logits, fut) * len(logits)
+        for i, th in enumerate(THRESHOLD_GRID):
+            iou_sums[i] += batch_iou(logits, fut, threshold=th) * len(logits)
         count += len(logits)
-    return loss_sum / count, iou_sum / count
+    return loss_sum / count, max(iou_sums) / count
 
 
 def _rotate(tensors: Sequence[torch.Tensor], max_deg: float) -> list[torch.Tensor]:
@@ -349,8 +356,8 @@ def train_world_model(
     epoch on ``val_windows`` are restored; epoch 0 (the untrained model, i.e. its base map)
     is a candidate too.
 
-    ``monitor`` is ``"iou"`` (default: the metric we report) or ``"loss"``. Pass held-out
-    *training* scenes as ``val_windows`` so that the test scenes never pick the epoch.
+    ``monitor`` is ``"iou"`` (default: the reported IoU, at its best cut-off) or ``"loss"``.
+    Pass held-out *training* scenes as ``val_windows`` so that the test scenes never pick the epoch.
     ``log_every > 0`` prints a line every that many epochs (for long background runs).
     """
     torch.manual_seed(seed)
