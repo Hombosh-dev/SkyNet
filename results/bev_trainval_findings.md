@@ -142,3 +142,37 @@ because epoch 0 was restored.
   a training gain. All clouds are now cut at the method's tuned cut-off (`ThresholdedPredictor`).
   CD numbers in the sections above were computed the old way.
 - Trainval: 18 epochs (was 24) and patience 10 (was 6), to leave room under Kaggle's 12 h limit.
+
+## 9. Trainval result of the turn-prior model (checkpoint of commit 00cec2c)
+
+`BEVWorldModel(prior_kind="ctrv")`, width 32, depth 4, 18 epochs, model cut-off 0.1 (the lowest of
+the grid), tested on `val` (150 scenes, 4 819 windows). Occupancy IoU and Chamfer Distance:
+
+| Method | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD avg (m) |
+|---|---|---|---|---|---|
+| Persistence | 0.595 | 0.512 | 0.460 | 0.522 | 5.602 |
+| Constant velocity | 0.806 | 0.644 | 0.529 | 0.660 | 3.757 |
+| Constant turn + still | **0.815** | 0.662 | 0.549 | 0.675 | **3.720** |
+| BEVWorldModel (ctrv) | 0.809 | **0.663** | **0.558** | **0.677** | 3.758 |
+
+Paired bootstrap over scenes (`scripts/bev_bootstrap.py`, 2 000 draws), IoU gain of the model
+with a 95% interval:
+
+| Model minus | 1 s | 2 s | 3 s | avg |
+|---|---|---|---|---|
+| Constant turn + still | -0.0061 [-0.0071, -0.0051] | +0.0009 [-0.0004, +0.0022] | **+0.0087 [+0.0059, +0.0115]** | +0.0012 [-0.0003, +0.0026] |
+| Constant velocity | +0.0023 [-0.0001, +0.0047] | **+0.0193 [+0.0157, +0.0228]** | **+0.0291 [+0.0241, +0.0338]** | **+0.0169 [+0.0135, +0.0201]** |
+
+What this supports:
+
+- The model is clearly better than **constant velocity** (avg +0.017, significant), but most of
+  that is the turn prior it starts from, which alone gives +0.015.
+- Over **constant turn + still** the average gain (+0.0012) is **within noise**. The gain is real
+  only at 3 s (+0.009), and at 1 s the model is significantly *worse* (-0.006): it trades
+  short-horizon accuracy for long-horizon accuracy.
+- Chamfer Distance was not bootstrapped; the model is not better than the prior there
+  (3.758 vs 3.720 m).
+
+So the learned part adds a small, long-horizon correction on top of the physical prior. It does
+not beat the prior overall. Epoch selection at the tuned cut-off (section 8) is what made the
+model improve on its starting point at all.
