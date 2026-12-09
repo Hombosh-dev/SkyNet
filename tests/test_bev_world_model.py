@@ -3,6 +3,7 @@
 import dataclasses
 import math
 
+import numpy as np
 import pytest
 import torch
 
@@ -19,6 +20,7 @@ from skynet.eval.bev_metrics import (
     evaluate_bev_iou,
     evaluate_bev_iou_thresholds,
     occupancy_iou,
+    paired_bootstrap,
     tune_threshold,
 )
 from skynet.eval.ood import (
@@ -337,3 +339,16 @@ def test_thresholded_predictor_cuts_clouds_at_its_threshold():
     low, _ = ThresholdedPredictor(Fixed(), 0.1, spec).predict_window(None)
     high, _ = ThresholdedPredictor(Fixed(), 0.5, spec).predict_window(None)
     assert len(low[0]) == 2 and len(high[0]) == 1
+
+
+def test_paired_bootstrap_detects_a_consistent_gain_and_ignores_noise():
+    rng = np.random.default_rng(0)
+    scenes = [f"s{i // 10}" for i in range(200)]  # 20 scenes of 10 windows
+    base = rng.uniform(0.4, 0.8, size=(200, 3))
+    better = paired_bootstrap(scenes, base + 0.05, base, samples=200)
+    assert better["avg"][1] > 0 and abs(better["avg"][0] - 0.05) < 1e-9
+    noise = base + rng.normal(0, 0.05, size=base.shape)
+    same = paired_bootstrap(scenes, noise, base, samples=200)
+    assert same["avg"][1] < 0 < same["avg"][2]
+    base[::7, 1] = np.nan  # windows empty at 2 s are skipped, not propagated
+    assert not np.isnan(paired_bootstrap(scenes, base + 0.05, base, samples=50)["2s"][0])

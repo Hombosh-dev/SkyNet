@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Sequence
 
+import numpy as np
 import torch
 
 from skynet.eval.ood import BEVSpec, OODPredictor, SceneWindow, bev_to_point_cloud
@@ -99,3 +100,60 @@ class ThresholdedPredictor:
     def predict_window(self, window: SceneWindow) -> tuple[list[torch.Tensor], torch.Tensor]:
         _, pred = self.predictor.predict_window(window)
         return [bev_to_point_cloud(f, self.spec, threshold=self.threshold) for f in pred], pred
+
+
+def per_window_iou(
+    predictor: OODPredictor, windows: Sequence[SceneWindow], threshold: float
+) -> tuple[list[str], np.ndarray]:
+    """Scene name of every window and its IoU ``(W, 3)`` at 1 s, 2 s, 3 s (NaN if both empty)."""
+    scenes, rows = [], []
+    for win in windows:
+        _, pred = predictor.predict_window(win)
+        row = []
+        for n in HORIZON_STEPS.values():
+            value = occupancy_iou(pred[n - 1], win.gt_bev[n - 1], threshold)
+            row.append(float("nan") if value is None else value)
+        scenes.append(win.scene_name)
+        rows.append(row)
+    return scenes, np.asarray(rows, dtype=np.float64)
+
+
+def paired_bootstrap(
+    scenes: Sequence[str],
+    iou_a: np.ndarray,
+    iou_b: np.ndarray,
+    samples: int = 2000,
+    seed: int = 0,
+) -> dict[str, tuple[float, float, float]]:
+    """Mean IoU gain of ``a`` over ``b`` with a 95% interval, resampling whole scenes.
+
+    Windows of one scene are strongly correlated, so the scene is the unit that is drawn
+    again. Returns ``{"1s"|"2s"|"3s"|"avg": (gain, low, high)}``; the gain is the same
+    average as ``evaluate_bev_iou`` (mean per horizon, then over horizons).
+    """
+    diff = iou_a - iou_b
+    names = sorted(set(scenes))
+    index = {name: i for i, name in enumerate(names)}
+    ids = np.array([index[s] for s in scenes])
+    valid = ~np.isnan(diff)
+    total = np.zeros((len(names), diff.shape[1]))
+    count = np.zeros_like(total)
+    for h in range(diff.shape[1]):
+        np.add.at(total[:, h], ids[valid[:, h]], diff[valid[:, h], h])
+        np.add.at(count[:, h], ids[valid[:, h]], 1.0)
+
+    def gain(weights: np.ndarray) -> np.ndarray:  # (3,) per-horizon mean gain + the average
+        per_h = (weights @ total) / (weights @ count)
+        return np.append(per_h, per_h.mean())
+
+    rng = np.random.default_rng(seed)
+    draws = np.stack(
+        [
+            gain(np.bincount(rng.integers(0, len(names), len(names)), minlength=len(names)))
+            for _ in range(samples)
+        ]
+    )
+    point = gain(np.ones(len(names)))
+    low, high = np.percentile(draws, [2.5, 97.5], axis=0)
+    labels = [*HORIZON_STEPS, "avg"]
+    return {k: (float(point[i]), float(low[i]), float(high[i])) for i, k in enumerate(labels)}
