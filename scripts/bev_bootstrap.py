@@ -38,7 +38,9 @@ def main() -> None:
     names = tables.split_scene_names(split)
     if args.max_scenes:
         names = names[: args.max_scenes]
-    windows = LazySceneWindows(tables, names, model.past_frames, model.future_frames, BEV_SPEC)
+    windows = LazySceneWindows(
+        tables, names, model.past_frames, model.future_frames, BEV_SPEC, with_map=model.use_map
+    )
     print(f"{len(names)} scenes, {len(windows)} windows")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"

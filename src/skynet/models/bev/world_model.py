@@ -77,6 +77,7 @@ class BEVWorldModel(nn.Module):
         use_prior: bool = True,
         flow: bool = False,
         prior_kind: str = "cv",
+        use_map: bool = False,
     ):
         super().__init__()
         self.past_frames = past_frames
@@ -84,12 +85,13 @@ class BEVWorldModel(nn.Module):
         self.channels = channels
         self.use_prior = use_prior
         self.flow = flow
+        self.use_map = use_map
         if prior_kind not in PRIORS:
             raise ValueError(f"prior_kind must be one of {sorted(PRIORS)}, got {prior_kind!r}")
         self.prior_kind = prior_kind  # which forecast the caller must pass as ``prior``
         if flow and not use_prior:
             raise ValueError("flow=True warps the prior forecast, so use_prior must be True")
-        in_ch = (past_frames + (future_frames if use_prior else 0)) * channels
+        in_ch = (past_frames + (future_frames if use_prior else 0)) * channels + int(use_map)
         widths = [width * 2**i for i in range(depth + 1)]
         self.encoders = nn.ModuleList(
             [_block(in_ch if i == 0 else widths[i - 1], widths[i]) for i in range(depth + 1)]
@@ -101,8 +103,13 @@ class BEVWorldModel(nn.Module):
         nn.init.zeros_(self.head.weight)
         nn.init.zeros_(self.head.bias)
 
-    def forward(self, past: torch.Tensor, prior: torch.Tensor | None = None) -> torch.Tensor:
-        """``past`` (B, P, C, H, W), ``prior`` (B, N, C, H, W), both in [0, 1] -> logits."""
+    def forward(
+        self,
+        past: torch.Tensor,
+        prior: torch.Tensor | None = None,
+        road_map: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        """``past`` (B, P, C, H, W), ``prior`` (B, N, C, H, W), optional ``road_map``."""
         if past.ndim != 5 or past.shape[1] != self.past_frames:
             raise ValueError(f"expected (B, {self.past_frames}, C, H, W), got {tuple(past.shape)}")
         if self.use_prior and prior is None:
@@ -111,6 +118,11 @@ class BEVWorldModel(nn.Module):
         inputs = [past.reshape(batch, -1, height, width)]
         if self.use_prior:
             inputs.append(prior.reshape(batch, -1, height, width))
+        if self.use_map:
+            if road_map is None or road_map.shape != (batch, 1, height, width):
+                got = None if road_map is None else tuple(road_map.shape)
+                raise ValueError(f"expected road_map (B, 1, {height}, {width}), got {got}")
+            inputs.append(road_map)
         x = torch.cat(inputs, dim=1)
 
         skips = []
@@ -217,17 +229,22 @@ class BEVPredictor:
         prior = None
         if self.model.use_prior:
             prior = PRIORS[self.model.prior_kind](window, self.spec).unsqueeze(0).to(self.device)
-        pred = torch.sigmoid(self.model(past, prior))[0].cpu()
+        road_map = None
+        if self.model.use_map:
+            if window.road_map is None:
+                raise ValueError("window.road_map is None; build windows with with_map=True")
+            road_map = window.road_map.unsqueeze(0).to(self.device)
+        pred = torch.sigmoid(self.model(past, prior, road_map))[0].cpu()
         points = [bev_to_point_cloud(frame, self.spec, threshold=0.5) for frame in pred]
         return points, pred
 
 
 class WindowTensors(Dataset):
-    """``(past, future, prior)`` tensors of each window, rendered when the item is loaded.
+    """``(past, future, prior, road_map)`` tensors of each window, rendered when loaded.
 
     Wrap a ``LazySceneWindows`` (or any window sequence) and feed it to a ``DataLoader``: only
-    the batches in flight are in memory, never the whole dataset. Without a prior the third
-    tensor is empty (``DataLoader`` cannot collate ``None``).
+    the batches in flight are in memory, never the whole dataset. Optional tensors are
+    returned empty when unused (``DataLoader`` cannot collate ``None``).
     """
 
     def __init__(
@@ -236,21 +253,28 @@ class WindowTensors(Dataset):
         spec: BEVSpec = BEV_SPEC,
         with_prior: bool = True,
         prior_kind: str = "cv",
+        with_map: bool = False,
     ):
         self.windows = windows
         self.spec = spec
         self.with_prior = with_prior
         self.prior_kind = prior_kind
+        self.with_map = with_map
 
     def __len__(self) -> int:
         return len(self.windows)
 
-    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    def __getitem__(self, i: int) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         win = self.windows[i]
         prior = torch.empty(0)
         if self.with_prior:
             prior = PRIORS[self.prior_kind](win, self.spec)
-        return win.past_bev, win.gt_bev, prior
+        road_map = torch.empty(0)
+        if self.with_map:
+            if win.road_map is None:
+                raise ValueError("window.road_map is None; build windows with with_map=True")
+            road_map = win.road_map
+        return win.past_bev, win.gt_bev, prior, road_map
 
 
 def stack_windows(
@@ -280,9 +304,16 @@ def _loader(dataset, batch_size, shuffle, num_workers, seed) -> DataLoader:
     )
 
 
-def _unpack(batch) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None]:
-    past, future, prior = batch
-    return past, future, (prior if prior.numel() > 0 else None)
+def _unpack(
+    batch,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
+    past, future, prior, road_map = batch
+    return (
+        past,
+        future,
+        (prior if prior.numel() > 0 else None),
+        (road_map if road_map.numel() > 0 else None),
+    )
 
 
 @torch.no_grad()
@@ -297,9 +328,10 @@ def _validate(model, loader, device, loss_kw: dict) -> tuple[float, float]:
     loss_sum, count = 0.0, 0
     iou_sums = [0.0] * len(THRESHOLD_GRID)
     for batch in loader:
-        past, future, prior = _unpack(batch)
+        past, future, prior, road_map = _unpack(batch)
         pr = prior.to(device) if prior is not None else None
-        logits = model(past.to(device), pr)
+        rm = road_map.to(device) if road_map is not None else None
+        logits = model(past.to(device), pr, rm)
         fut = future.to(device)
         loss_sum += float(bev_loss(logits, fut, **loss_kw)) * len(logits)
         for i, th in enumerate(THRESHOLD_GRID):
@@ -362,15 +394,17 @@ def train_world_model(
     """
     torch.manual_seed(seed)
     model.to(device)
+    if model.use_map and hasattr(train_windows, "tables"):
+        train_windows.tables.preload_maps()
     train_loader = _loader(
-        WindowTensors(train_windows, spec, model.use_prior, model.prior_kind),
+        WindowTensors(train_windows, spec, model.use_prior, model.prior_kind, model.use_map),
         batch_size,
         True,
         num_workers,
         seed,
     )
     val_loader = _loader(
-        WindowTensors(val_windows, spec, model.use_prior, model.prior_kind),
+        WindowTensors(val_windows, spec, model.use_prior, model.prior_kind, model.use_map),
         batch_size,
         False,
         num_workers,
@@ -391,15 +425,28 @@ def train_world_model(
         model.train()
         running, seen = 0.0, 0
         for batch in train_loader:
-            past, future, prior = _unpack(batch)
+            past, future, prior, road_map = _unpack(batch)
             if rotate_deg > 0 and past.shape[-1] == past.shape[-2]:
-                parts = _rotate([past, future] + ([prior] if prior is not None else []), rotate_deg)
+                extras = ([prior] if prior is not None else []) + (
+                    [road_map.unsqueeze(1)] if road_map is not None else []
+                )
+                parts = _rotate([past, future] + extras, rotate_deg)
                 past, future = parts[0], parts[1]
-                prior = parts[2] if prior is not None else None
+                idx = 2
+                if prior is not None:
+                    prior = parts[idx]
+                    idx += 1
+                if road_map is not None:
+                    road_map = parts[idx].squeeze(1)
             if torch.rand(()) < 0.5:  # mirror the lateral (y) axis: still a valid scene
                 past, future = past.flip(-1), future.flip(-1)
                 prior = prior.flip(-1) if prior is not None else None
-            logits = model(past.to(device), prior.to(device) if prior is not None else None)
+                road_map = road_map.flip(-1) if road_map is not None else None
+            logits = model(
+                past.to(device),
+                prior.to(device) if prior is not None else None,
+                road_map.to(device) if road_map is not None else None,
+            )
             loss = bev_loss(logits, future.to(device), **loss_kw)
             optim.zero_grad()
             loss.backward()

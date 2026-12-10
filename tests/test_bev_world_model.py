@@ -1,11 +1,13 @@
 """Offline tests for the BEV world model, its baselines and the occupancy metric."""
 
 import dataclasses
+import json
 import math
 
 import numpy as np
 import pytest
 import torch
+from PIL import Image
 
 from skynet.baselines.bev import (
     ConstantTurnBEVPredictor,
@@ -32,6 +34,7 @@ from skynet.eval.ood import (
     evaluate_ood_shift,
     evaluate_predictor_windows,
     extract_scene_windows,
+    road_map_to_bev,
 )
 from skynet.models.bev import (
     BEV_SPEC,
@@ -352,3 +355,51 @@ def test_paired_bootstrap_detects_a_consistent_gain_and_ignores_noise():
     assert same["avg"][1] < 0 < same["avg"][2]
     base[::7, 1] = np.nan  # windows empty at 2 s are skipped, not propagated
     assert not np.isnan(paired_bootstrap(scenes, base + 0.05, base, samples=50)["2s"][0])
+
+
+def test_road_map_to_bev_aligns_ego_and_rotates():
+    spec = BEVSpec(x_range=(-4.0, 4.0), y_range=(-4.0, 4.0), resolution_m=1.0)
+    mask = np.zeros((1000, 1000), dtype=bool)
+    # Global box wx in [20, 26], wy in [29, 32] -> px in [200, 260], py in [680, 710]
+    mask[680:711, 200:261] = True
+    trans0 = np.array([20.0, 30.0, 0.0])
+
+    # Facing +x: +x_ego points along +wx, so forward cells (rows >= 4) hit the road
+    road_x = road_map_to_bev((mask, 1000, 1), np.eye(3), trans0, spec)
+    assert road_x.shape == (1, 8, 8)
+    assert road_x[0, 6, 4] == 1.0  # ego (2.5, 0.5) -> global (22.5, 30.5) inside road
+    assert road_x[0, 1, 4] == 0.0  # ego (-2.5, 0.5) -> global (17.5, 30.5) behind road
+
+    # Facing +y (90 deg CCW): -y_ego points along +wx, so right-side cols (cols < 4) hit the road
+    rot_y = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    road_y = road_map_to_bev((mask, 1000, 1), rot_y, trans0, spec)
+    assert road_y[0, 4, 1] == 1.0  # ego (0.5, -2.5) -> global (22.5, 30.5) inside road
+    assert road_y[0, 4, 6] == 0.0  # ego (0.5, +2.5) -> global (17.5, 30.5) outside road
+    assert torch.equal(road_map_to_bev(None, np.eye(3), trans0, spec), torch.zeros(1, 8, 8))
+
+
+def test_world_model_with_road_map_trains_and_predicts(make_nuscenes):
+    root = make_nuscenes(num_samples=10, scene_name="scene-0103")
+    meta = root / "v1.0-mini"
+    scenes = json.loads((meta / "scene.json").read_text())
+    scenes[0]["log_token"] = "log-0"
+    (meta / "scene.json").write_text(json.dumps(scenes))
+    (root / "maps").mkdir()
+    Image.fromarray(np.full((1000, 1000), 255, dtype=np.uint8)).save(root / "maps" / "city.png")
+    (meta / "map.json").write_text(
+        json.dumps([{"token": "m0", "filename": "maps/city.png", "log_tokens": ["log-0"]}])
+    )
+
+    tables = NuScenesTables(root)
+    wins = LazySceneWindows(tables, ["scene-0103"], 3, 6, SPEC, with_map=True)
+    assert wins[0].road_map is not None and wins[0].road_map.shape == (1, SPEC.height, SPEC.width)
+
+    model = BEVWorldModel(width=8, depth=2, prior_kind="ctrv", use_map=True)
+    with pytest.raises(ValueError, match="road_map"):
+        model(wins[0].past_bev.unsqueeze(0), wins[0].gt_bev.unsqueeze(0))
+    _, pred = BEVPredictor(model, SPEC).predict_window(wins[0])
+    base = ConstantTurnBEVPredictor(SPEC).predict_window(wins[0])[1]
+    assert torch.equal(pred >= 0.5, base >= OCC_THRESHOLD)
+
+    history = train_world_model(model, wins[:1], wins[1:2], spec=SPEC, epochs=1, batch_size=1)
+    assert len(history["val_iou"]) == 1

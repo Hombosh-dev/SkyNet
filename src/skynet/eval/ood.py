@@ -11,7 +11,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from skynet.data.nuscenes import NuScenesTables, quaternion_to_matrix, yaw_of
+from skynet.data.nuscenes import MAP_RESOLUTION_M, NuScenesTables, quaternion_to_matrix, yaw_of
 from skynet.eval.planning_metrics import HORIZON_STEPS
 from skynet.eval.reconstruction_metrics import chamfer_distance, fid_score
 from skynet.models.object_centric.scene_repr import FEATURES, class_id
@@ -57,6 +57,7 @@ class SceneWindow:
     gt_points: list[torch.Tensor]  # length N, each (M_t, 3) float32
     future_agent_xy: torch.Tensor  # (A, N, 2) float32
     future_agent_valid: torch.Tensor  # (A, N) bool
+    road_map: torch.Tensor | None = None  # (1, H, W) float32 in {0, 1}
 
 
 class OODPredictor(Protocol):
@@ -307,6 +308,32 @@ def window_t0s(num_frames: int, past_frames: int = 3, future_frames: int = 6) ->
     return range(past_frames - 1, num_frames - future_frames)
 
 
+def road_map_to_bev(
+    mask_entry: tuple[np.ndarray, int, int] | None,
+    rot0: np.ndarray,
+    trans0: np.ndarray,
+    spec: BEVSpec = BEVSpec(),
+) -> torch.Tensor:
+    """Sample nuScenes semantic_prior PNG in the ``t0`` ego BEV grid -> ``(1, H, W)``."""
+    road = torch.zeros((1, spec.height, spec.width), dtype=torch.float32)
+    if mask_entry is None:
+        return road
+    mask_bool, orig_h, stride = mask_entry
+    gx, gy = _grid_centers(spec)
+    gx_np, gy_np = gx.numpy(), gy.numpy()
+    wx = rot0[0, 0] * gx_np + rot0[0, 1] * gy_np + trans0[0]
+    wy = rot0[1, 0] * gx_np + rot0[1, 1] * gy_np + trans0[1]
+    px = np.round(wx / (MAP_RESOLUTION_M * stride)).astype(np.int64)
+    py = np.round((orig_h - wy / MAP_RESOLUTION_M) / stride).astype(np.int64)
+    mh, mw = mask_bool.shape
+    valid = (px >= 0) & (px < mw) & (py >= 0) & (py < mh)
+    if valid.any():
+        sampled = np.zeros(gx_np.shape, dtype=np.float32)
+        sampled[valid] = mask_bool[py[valid], px[valid]].astype(np.float32)
+        road[0] = torch.from_numpy(sampled)
+    return road
+
+
 def build_scene_window(
     tables: NuScenesTables,
     scene_name: str,
@@ -315,6 +342,7 @@ def build_scene_window(
     future_frames: int = 6,
     spec: BEVSpec = BEVSpec(),
     tokens: list[str] | None = None,
+    with_map: bool = False,
 ) -> SceneWindow:
     """The ``P -> N`` window of ``scene_name`` anchored at keyframe ``t0`` (its ego frame)."""
     if tokens is None:
@@ -391,6 +419,9 @@ def build_scene_window(
         dtype=torch.float32,
     )
 
+    road_map = (
+        road_map_to_bev(tables.road_mask(scene_name), rot0, trans0, spec) if with_map else None
+    )
     return SceneWindow(
         scene_name=scene_name,
         sample_token=tokens[t0],
@@ -404,6 +435,7 @@ def build_scene_window(
         gt_points=future_pts,
         future_agent_xy=future_xy,
         future_agent_valid=future_valid,
+        road_map=road_map,
     )
 
 
@@ -413,6 +445,7 @@ def extract_scene_windows(
     past_frames: int = 3,
     future_frames: int = 6,
     spec: BEVSpec = BEVSpec(),
+    with_map: bool = False,
 ) -> list[SceneWindow]:
     """Build every ``P -> N`` window of ``scene_names`` in its ``t0`` ego coordinates.
 
@@ -424,7 +457,9 @@ def extract_scene_windows(
         tokens = tables.scene_sample_tokens(scene_name)
         for t0 in window_t0s(len(tokens), past_frames, future_frames):
             windows.append(
-                build_scene_window(tables, scene_name, t0, past_frames, future_frames, spec, tokens)
+                build_scene_window(
+                    tables, scene_name, t0, past_frames, future_frames, spec, tokens, with_map
+                )
             )
     return windows
 
@@ -445,11 +480,13 @@ class LazySceneWindows(Sequence[SceneWindow]):
         past_frames: int = 3,
         future_frames: int = 6,
         spec: BEVSpec = BEVSpec(),
+        with_map: bool = False,
     ):
         self.tables = tables
         self.past_frames = past_frames
         self.future_frames = future_frames
         self.spec = spec
+        self.with_map = with_map
         self.tokens = {name: tables.scene_sample_tokens(name) for name in scene_names}
         self.index = [
             (name, t0)
@@ -478,6 +515,7 @@ class LazySceneWindows(Sequence[SceneWindow]):
             self.future_frames,
             self.spec,
             self.tokens[name],
+            self.with_map,
         )
 
 
