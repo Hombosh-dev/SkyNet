@@ -44,6 +44,7 @@ from skynet.models.bev import (
     bev_loss,
     train_world_model,
 )
+from skynet.models.bev.boost import SYMMETRIES, BoostedPredictor, _inverse, _transform
 from skynet.models.bev.world_model import OCC_THRESHOLD, _rotate, stack_windows
 
 SPEC = BEVSpec(x_range=(-20.0, 60.0), y_range=(-20.0, 20.0), resolution_m=1.0)
@@ -403,3 +404,24 @@ def test_world_model_with_road_map_trains_and_predicts(make_nuscenes):
 
     history = train_world_model(model, wins[:1], wins[1:2], spec=SPEC, epochs=1, batch_size=1)
     assert len(history["val_iou"]) == 1
+
+
+def test_boosted_predictor_symmetries_are_inverted_and_it_never_loses_to_the_prior_on_dev(windows):
+    x = torch.rand(2, 3, 8, 8)
+    for turns, flip in SYMMETRIES:
+        assert torch.equal(_inverse(_transform(x, turns, flip), turns, flip), x)
+
+    spec = BEVSpec(x_range=(-20.0, 20.0), y_range=(-20.0, 20.0), resolution_m=1.0)
+    windows = extract_scene_windows(windows[0], ["scene-0103"], 3, 6, spec)  # a square grid
+    model = BEVWorldModel(width=4, depth=1, prior_kind="ctrv")
+    boosted = BoostedPredictor([model, model], spec)
+    with pytest.raises(RuntimeError):
+        boosted.predict_window(windows[0])
+    boosted.fit(windows)
+    assert len(boosted.weights) == len(boosted.cutoffs) == 6
+
+    prior = ConstantTurnBEVPredictor(spec)
+    ours = evaluate_bev_iou(boosted, windows, threshold=0.5)
+    theirs = evaluate_bev_iou(prior, windows, threshold=0.1)
+    for horizon in ("1s", "2s", "3s"):
+        assert ours[horizon] >= theirs[horizon] - 1e-6

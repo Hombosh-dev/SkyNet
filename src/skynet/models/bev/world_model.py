@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import copy
 import math
-from typing import Sequence
+from typing import Callable, Sequence
 
 import torch
 import torch.nn as nn
@@ -380,6 +380,7 @@ def train_world_model(
     weight_decay: float = 1e-2,
     num_workers: int = 0,
     log_every: int = 0,
+    on_improve: Callable[[BEVWorldModel], None] | None = None,
 ) -> dict[str, list[float]]:
     """Train with random lateral flips and rotations (up to ``rotate_deg``).
 
@@ -390,6 +391,9 @@ def train_world_model(
 
     ``monitor`` is ``"iou"`` (default: the reported IoU, at its best cut-off) or ``"loss"``.
     Pass held-out *training* scenes as ``val_windows`` so that the test scenes never pick the epoch.
+    ``on_improve(model)`` is called whenever an epoch becomes the best one, e.g. to save it
+    before a time limit kills the run. To continue an earlier run, load its weights into
+    ``model`` first: they are the epoch-0 candidate, so dev cannot get worse.
     ``log_every > 0`` prints a line every that many epochs (for long background runs).
     """
     torch.manual_seed(seed)
@@ -465,6 +469,8 @@ def train_world_model(
             )
         if score(val, val_iou) < best:
             best, best_state, stale = score(val, val_iou), copy.deepcopy(model.state_dict()), 0
+            if on_improve is not None:
+                on_improve(model)
         else:
             stale += 1
             if stale >= patience:

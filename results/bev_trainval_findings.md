@@ -176,3 +176,24 @@ What this supports:
 So the learned part adds a small, long-horizon correction on top of the physical prior. It does
 not beat the prior overall. Epoch selection at the tuned cut-off (section 8) is what made the
 model improve on its starting point at all.
+
+## 10. Road map channel on trainval
+
+Drivable area as one extra input channel (`use_map=True`), turn prior, 18 epochs, cut-off 0.4,
+one seed. IoU 1 / 2 / 3 s 0.812 / 0.667 / 0.562, avg **0.681**, CD 3.728 m. Paired bootstrap
+against constant turn + still: 1 s -0.0028 [-0.0036, -0.0021], 2 s +0.0052 [+0.0037, +0.0066],
+3 s +0.0132 [+0.0106, +0.0159], avg **+0.0052 [+0.0038, +0.0065]**. The average gain is now
+significant; CD is still not better than the prior (3.720 m). The best epoch was the 17th of 18,
+so the run had probably not converged.
+
+## 11. Getting more out of the checkpoints (`feat/bev-boost`)
+
+- `BoostedPredictor` / `scripts/bev_boost.py`: flip and rotation averaging, optional ensemble of
+  several checkpoints, and a per-step blend with the turn prior (weight and cut-off from dev).
+- Warm start (`INIT_CHECKPOINT` in the notebook) and saving on every improved epoch.
+
+Checked only on `mini_val` (65 windows) with the no-map trainval checkpoint and 64 dev windows:
+IoU avg 0.7400 against 0.7395 for the checkpoint alone and 0.7370 for the prior. The 1 s deficit
+disappears (the blend picks the prior there), while 3 s loses 0.003, most likely because the
+cut-offs were tuned on only two dev scenes. **Not yet measured on trainval**, and the ensemble of
+the map and no-map checkpoints has not been run at all.
