@@ -112,6 +112,19 @@ Run: local (Apple MPS), seed 42, 195 training windows, 25 epochs.
 - The model is on par with constant velocity, not better. Mini has 6 training scenes; the next
   step is the same notebook on `v1.0-trainval` (metadata only).
 
+### `v1.0-trainval`
+
+Test: `val`, 150 scenes, 4 819 windows. `BEVWorldModel` with the drivable road map, 36 epochs,
+one seed, predicts a residual on the constant-turn prior. Details, intervals and the negative
+results are in [`bev_trainval_findings.md`](bev_trainval_findings.md).
+
+| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ | CD avg (m) ↓ |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Persistence | 0.595 | 0.512 | 0.460 | 0.522 | 5.602 |
+| Constant velocity | 0.806 | 0.644 | 0.529 | 0.660 | 3.757 |
+| Constant turn + still | **0.815** | 0.662 | 0.549 | 0.675 | **3.720** |
+| BEVWorldModel + road map | 0.812 | **0.669** | **0.563** | **0.681** | 3.726 |
+
 ## Latent BEV representation
 
 Planned.
