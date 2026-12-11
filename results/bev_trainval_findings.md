@@ -213,5 +213,16 @@ Same `val` split (150 scenes, 4 819 windows), one seed.
   1 s, where the blend takes the prior.
 - 18 more epochs add +0.0006 (dev IoU 0.5763 -> 0.5779, flat over the last epochs). More training
   of this model is not worth the GPU time.
-- **Model to report:** the 36-epoch map model (the better one on dev). Its bootstrap interval has
-  **not been computed yet**; the interval in section 10 belongs to the 18-epoch checkpoint.
+- **Model to report:** the 36-epoch map model (the better one on dev).
+
+Paired scene bootstrap of that model (cut-off 0.3, 2 000 draws), IoU gain with a 95% interval:
+
+| Model minus | 1 s | 2 s | 3 s | avg |
+|---|---|---|---|---|
+| Constant turn + still | -0.0022 [-0.0031, -0.0013] | +0.0063 [+0.0043, +0.0083] | +0.0133 [+0.0101, +0.0163] | **+0.0058 [+0.0040, +0.0075]** |
+| Constant velocity | +0.0062 [+0.0038, +0.0086] | +0.0247 [+0.0208, +0.0286] | +0.0338 [+0.0288, +0.0385] | **+0.0216 [+0.0180, +0.0250]** |
+
+All eight differences are significant, including the loss to the prior at 1 s. The gain over
+constant turn is small (+0.0058), comes with the road map as an extra input the baselines do not
+have, rests on one training seed, and does not extend to Chamfer Distance (3.726 vs 3.720 m, no
+interval computed).
