@@ -197,3 +197,21 @@ IoU avg 0.7400 against 0.7395 for the checkpoint alone and 0.7370 for the prior.
 disappears (the blend picks the prior there), while 3 s loses 0.003, most likely because the
 cut-offs were tuned on only two dev scenes. **Not yet measured on trainval**, and the ensemble of
 the map and no-map checkpoints has not been run at all.
+
+## 12. Trainval result of section 11: the gains are tiny, training has plateaued
+
+Same `val` split (150 scenes, 4 819 windows), one seed.
+
+| Method | cut-off | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD avg (m) |
+|---|---|---|---|---|---|---|
+| Constant turn + still | 0.1 | 0.8146 | 0.6622 | 0.5492 | 0.6753 | 3.720 |
+| Map model, 18 epochs | 0.4 | 0.8118 | 0.6674 | 0.5624 | 0.6806 | 3.728 |
+| Boosted (map + no-map, averaging, blend) | per step | 0.8146 | 0.6672 | 0.5619 | 0.6812 | 3.773 |
+| Map model, 36 epochs (warm start) | 0.3 | 0.8124 | 0.6685 | 0.5625 | 0.6812 | 3.726 |
+
+- Boosting adds +0.0006 IoU avg over the map model and makes CD worse. All of its IoU gain is at
+  1 s, where the blend takes the prior.
+- 18 more epochs add +0.0006 (dev IoU 0.5763 -> 0.5779, flat over the last epochs). More training
+  of this model is not worth the GPU time.
+- **Model to report:** the 36-epoch map model (the better one on dev). Its bootstrap interval has
+  **not been computed yet**; the interval in section 10 belongs to the 18-epoch checkpoint.
