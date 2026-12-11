@@ -226,3 +226,16 @@ All eight differences are significant, including the loss to the prior at 1 s. T
 constant turn is small (+0.0058), comes with the road map as an extra input the baselines do not
 have, rests on one training seed, and does not extend to Chamfer Distance (3.726 vs 3.720 m, no
 interval computed).
+
+## 13. Object-centric against BEV (`scripts/compare_representations.py`)
+
+`ObjectWorldModel` (`src/skynet/models/object_centric/world_model.py`) is the counterpart of the BEV
+model: same 3 past frames and annotations, same constant-turn prior with a zero-initialised head,
+the same road map when the BEV checkpoint uses it, and its forecast boxes are rasterised with the
+same function as the ground truth. The script reports IoU, CD, paired scene bootstrap and ADE / FDE
+on the same windows.
+
+**No trainval result yet.** It has only been run on mini as a pipeline check (195 training windows),
+which says nothing about which representation is better. Limits to keep in mind when reading it:
+this is a first, untuned object model; it corrects positions only (headings stay those of the
+prior); its epoch is chosen by dev displacement loss, the BEV one by dev IoU.

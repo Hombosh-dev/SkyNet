@@ -12,19 +12,19 @@ from __future__ import annotations
 
 import argparse
 
-import numpy as np
 import torch
 
 from skynet.baselines.bev import ConstantTurnBEVPredictor
 from skynet.data.nuscenes import NuScenesTables
 from skynet.eval.bev_metrics import (
     ThresholdedPredictor,
-    occupancy_iou,
+    format_bootstrap,
+    format_scores,
     paired_bootstrap,
+    score_contenders,
     tune_threshold,
 )
-from skynet.eval.ood import LazySceneWindows, chamfer_distance
-from skynet.eval.planning_metrics import HORIZON_STEPS
+from skynet.eval.ood import LazySceneWindows
 from skynet.models.bev import BEV_SPEC, BEVPredictor, BEVWorldModel
 from skynet.models.bev.boost import BoostedPredictor
 
@@ -74,36 +74,12 @@ def main() -> None:
         "first checkpoint": ThresholdedPredictor(plain, plain_cutoff, BEV_SPEC),
         "constant turn": ThresholdedPredictor(ConstantTurnBEVPredictor(BEV_SPEC), 0.1, BEV_SPEC),
     }
-    scenes = []
-    iou = {k: [] for k in contenders}
-    cd = {k: [[] for _ in HORIZON_STEPS] for k in contenders}
-    for win in held_out:
-        scenes.append(win.scene_name)
-        for name, predictor in contenders.items():
-            points, pred = predictor.predict_window(win)
-            row = []
-            for h, n in enumerate(HORIZON_STEPS.values()):
-                value = occupancy_iou(pred[n - 1], win.gt_bev[n - 1], predictor.threshold)
-                row.append(float("nan") if value is None else value)
-                if len(win.gt_points[n - 1]):
-                    cd[name][h].append(chamfer_distance(points[n - 1], win.gt_points[n - 1]))
-            iou[name].append(row)
-
+    scenes, iou, cd = score_contenders(contenders, held_out)
     print(f"\ntest: {len(test)} scenes, {len(held_out)} windows")
-    print(f"{'method':20s}  IoU 1s  IoU 2s  IoU 3s  IoU avg  CD avg (m)")
-    for name in contenders:
-        per_h = np.nanmean(np.asarray(iou[name]), axis=0)
-        dist = np.mean([np.mean(v) for v in cd[name]])
-        cells = "  ".join(f"{v:.4f}" for v in per_h)
-        print(f"{name:20s}  {cells}  {per_h.mean():.4f}   {dist:.3f}")
+    print(format_scores(iou, cd))
     for other in ("constant turn", "first checkpoint"):
-        res = paired_bootstrap(
-            scenes, np.asarray(iou["boosted"]), np.asarray(iou[other]), args.samples
-        )
-        print(f"\nboosted - {other}  (IoU gain, 95% interval over scenes)")
-        for horizon, (gain, low, high) in res.items():
-            verdict = "significant" if low > 0 or high < 0 else "within noise"
-            print(f"  {horizon:>3}: {gain:+.4f}  [{low:+.4f}, {high:+.4f}]  {verdict}")
+        res = paired_bootstrap(scenes, iou["boosted"], iou[other], args.samples)
+        print(format_bootstrap(f"boosted - {other}", res))
 
 
 if __name__ == "__main__":

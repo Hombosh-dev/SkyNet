@@ -50,16 +50,17 @@ TURN_MIN_SPEED = 1.0  # m/s; the heading of slower vehicles is too noisy to extr
 MAX_YAW_RATE = 0.8  # rad/s; larger jumps are annotation flips, not driving
 
 
-def constant_turn_bev(window: SceneWindow, spec: BEVSpec = BEVSpec()) -> torch.Tensor:
-    """Constant turn rate and speed forecast ``(N, 3, H, W)``.
+def constant_turn_tracks(window: SceneWindow) -> tuple[torch.Tensor, torch.Tensor]:
+    """Constant turn rate and speed forecast of the agents seen at t0.
 
-    The yaw rate comes from the last two observed headings of a vehicle; other agents, and
-    vehicles without a previous observation, move straight. Parameters were chosen on
-    ``mini_train``.
+    Returns positions ``(A, N, 2)`` and headings ``(A, N)`` in the t0 ego frame. The yaw rate
+    comes from the last two observed headings of a vehicle; other agents, and vehicles
+    without a previous observation, move straight. Parameters were chosen on ``mini_train``.
     """
     agents = window.past_agents[:, -1]  # (A, 9): x, y, l, w, sin, cos, vx, vy, class
+    steps = len(window.future_dt)
     if len(agents) == 0:
-        return torch.zeros((len(window.future_dt), *spec.shape))
+        return torch.zeros((0, steps, 2)), torch.zeros((0, steps))
     yaw = torch.atan2(agents[:, 4], agents[:, 5])
     velocity = agents[:, 6:8].clone()
     speed = velocity.norm(dim=1)
@@ -73,7 +74,8 @@ def constant_turn_bev(window: SceneWindow, spec: BEVSpec = BEVSpec()) -> torch.T
         rate = torch.where(steer & (rate.abs() < MAX_YAW_RATE), rate, torch.zeros_like(rate))
     velocity[speed < STILL_SPEED] = 0.0
 
-    xy, heading, elapsed, frames = agents[:, :2].clone(), yaw, 0.0, []
+    xy, heading, elapsed = agents[:, :2].clone(), yaw, 0.0
+    positions, headings = [], []
     for dt in window.future_dt.tolist():
         step, elapsed = dt - elapsed, dt
         half = rate * step / 2
@@ -81,11 +83,31 @@ def constant_turn_bev(window: SceneWindow, spec: BEVSpec = BEVSpec()) -> torch.T
         xy = xy + middle * step
         velocity = _rotate_vectors(velocity, 2 * half)
         heading = heading + 2 * half
+        positions.append(xy)
+        headings.append(heading)
+    return torch.stack(positions, dim=1), torch.stack(headings, dim=1)
+
+
+def rasterise_tracks(
+    window: SceneWindow, positions: torch.Tensor, headings: torch.Tensor, spec: BEVSpec
+) -> torch.Tensor:
+    """``(N, 3, H, W)`` maps of the t0 agents' boxes moved along ``positions`` / ``headings``."""
+    agents = window.past_agents[:, -1]
+    if len(agents) == 0:
+        return torch.zeros((len(window.future_dt), *spec.shape))
+    frames = []
+    for step in range(positions.shape[1]):
+        xy = positions[:, step]
         boxes = torch.stack(
-            [xy[:, 0], xy[:, 1], agents[:, 2], agents[:, 3], heading, agents[:, 8]], dim=1
+            [xy[:, 0], xy[:, 1], agents[:, 2], agents[:, 3], headings[:, step], agents[:, 8]], dim=1
         )
         frames.append(boxes_to_bev(boxes, spec))
     return torch.stack(frames)
+
+
+def constant_turn_bev(window: SceneWindow, spec: BEVSpec = BEVSpec()) -> torch.Tensor:
+    """Constant turn rate and speed forecast ``(N, 3, H, W)`` (see ``constant_turn_tracks``)."""
+    return rasterise_tracks(window, *constant_turn_tracks(window), spec)
 
 
 def _rotate_vectors(v: torch.Tensor, angle: torch.Tensor) -> torch.Tensor:

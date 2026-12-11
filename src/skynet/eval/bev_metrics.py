@@ -7,7 +7,13 @@ from typing import Sequence
 import numpy as np
 import torch
 
-from skynet.eval.ood import BEVSpec, OODPredictor, SceneWindow, bev_to_point_cloud
+from skynet.eval.ood import (
+    BEVSpec,
+    OODPredictor,
+    SceneWindow,
+    bev_to_point_cloud,
+    chamfer_distance,
+)
 from skynet.eval.planning_metrics import HORIZON_STEPS
 
 GT_THRESHOLD = 0.1  # a cell is occupied in the ground truth if any box touches it
@@ -157,3 +163,48 @@ def paired_bootstrap(
     low, high = np.percentile(draws, [2.5, 97.5], axis=0)
     labels = [*HORIZON_STEPS, "avg"]
     return {k: (float(point[i]), float(low[i]), float(high[i])) for i, k in enumerate(labels)}
+
+
+def score_contenders(
+    contenders: dict[str, ThresholdedPredictor], windows: Sequence[SceneWindow]
+) -> tuple[list[str], dict[str, np.ndarray], dict[str, float]]:
+    """Score several predictors in one pass, each at its own cut-off.
+
+    Returns the scene name of every window, ``{name: IoU (W, 3)}`` at 1 / 2 / 3 s (for
+    ``paired_bootstrap``) and ``{name: mean Chamfer Distance over the horizons}``.
+    """
+    scenes: list[str] = []
+    iou: dict[str, list[list[float]]] = {k: [] for k in contenders}
+    dist: dict[str, list[list[float]]] = {k: [[] for _ in HORIZON_STEPS] for k in contenders}
+    for win in windows:
+        scenes.append(win.scene_name)
+        for name, predictor in contenders.items():
+            points, pred = predictor.predict_window(win)
+            row = []
+            for h, n in enumerate(HORIZON_STEPS.values()):
+                value = occupancy_iou(pred[n - 1], win.gt_bev[n - 1], predictor.threshold)
+                row.append(float("nan") if value is None else value)
+                if len(win.gt_points[n - 1]):
+                    dist[name][h].append(chamfer_distance(points[n - 1], win.gt_points[n - 1]))
+            iou[name].append(row)
+    cd = {k: float(np.mean([np.mean(v) for v in per_h])) for k, per_h in dist.items()}
+    return scenes, {k: np.asarray(v, dtype=np.float64) for k, v in iou.items()}, cd
+
+
+def format_scores(iou: dict[str, np.ndarray], cd: dict[str, float]) -> str:
+    """The table of ``score_contenders``."""
+    lines = [f"{'method':24s}  IoU 1s  IoU 2s  IoU 3s  IoU avg  CD avg (m)"]
+    for name, values in iou.items():
+        per_h = np.nanmean(values, axis=0)
+        cells = "  ".join(f"{v:.4f}" for v in per_h)
+        lines.append(f"{name:24s}  {cells}  {per_h.mean():.4f}   {cd[name]:.3f}")
+    return "\n".join(lines)
+
+
+def format_bootstrap(title: str, result: dict[str, tuple[float, float, float]]) -> str:
+    """The printout of ``paired_bootstrap``."""
+    lines = [f"\n{title}  (IoU gain, 95% interval over scenes)"]
+    for horizon, (gain, low, high) in result.items():
+        verdict = "significant" if low > 0 or high < 0 else "within noise"
+        lines.append(f"  {horizon:>3}: {gain:+.4f}  [{low:+.4f}, {high:+.4f}]  {verdict}")
+    return "\n".join(lines)
