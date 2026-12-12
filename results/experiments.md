@@ -84,6 +84,47 @@ keyframes).
   exact; a moving-agents-only breakdown would show larger errors and is a useful next
   metric. Object ADE / FDE measure other agents and are not comparable with ego L2.
 
+## BEV world model (annotation raster)
+
+Input: the nuScenes 3D boxes rasterised into `3 × 200 × 200` occupancy grids (100 × 100 m,
+0.5 m cells, ego frame at t0) — the same annotations as the object-centric representation, not
+the camera + LiDAR encoder above. 3 past frames → 6 future frames.
+`BEVWorldModel` (U-Net, width 16, depth 3) predicts a residual on the constant-velocity forecast;
+soft-IoU + BCE loss, flips and rotations, best epoch on 2 held-out training scenes (scene-1094,
+scene-1100). Test: `mini_val`, 65 windows. Occupancy IoU; the ground truth is occupied where any
+box touches a cell, each method's cut-off is tuned on the dev scenes.
+
+| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ |
+|---|:---:|:---:|:---:|:---:|
+| Persistence | 0.729 | 0.644 | 0.592 | 0.655 |
+| Constant velocity | **0.843** | **0.712** | **0.615** | **0.723** |
+| BEVWorldModel | 0.833 | 0.708 | 0.615 | 0.719 |
+
+Run: local (Apple MPS), seed 42, 195 training windows, 25 epochs.
+
+**Findings.**
+- Resolution matters for the representation: on 1 m cells 59% of pedestrians (0.6 × 0.6 m) never
+  reach occupancy 0.5 and disappear from the raster; on 0.5 m cells 99% stay and the footprint
+  area is within 5%.
+- Free-form models trained with BCE / Dice lowered the loss while IoU fell, also on the training
+  set: an uncertain forecast spreads probability and a fixed cut-off punishes it. Hence the
+  soft-IoU loss and per-method cut-offs.
+- The model is on par with constant velocity, not better. Mini has 6 training scenes; the next
+  step is the same notebook on `v1.0-trainval` (metadata only).
+
+### `v1.0-trainval`
+
+Test: `val`, 150 scenes, 4 819 windows. `BEVWorldModel` with the drivable road map, 36 epochs,
+one seed, predicts a residual on the constant-turn prior. Details, intervals and the negative
+results are in [`bev_trainval_findings.md`](bev_trainval_findings.md).
+
+| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ | CD avg (m) ↓ |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Persistence | 0.595 | 0.512 | 0.460 | 0.522 | 5.602 |
+| Constant velocity | 0.806 | 0.644 | 0.529 | 0.660 | 3.757 |
+| Constant turn + still | **0.815** | 0.662 | 0.549 | 0.675 | **3.720** |
+| BEVWorldModel + road map | 0.812 | **0.669** | **0.563** | **0.681** | 3.726 |
+
 ## Latent BEV representation
 
 Planned.

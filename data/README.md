@@ -30,8 +30,12 @@ official mini splits are listed in `src/skynet/data/nuscenes.py`.
 
 - **Object-centric:** `sample_annotation` boxes, linked into tracks by `instance`,
   converted by `src/skynet/models/object_centric/scene_repr.py`.
-- **BEV / latent BEV:** the 6 keyframe camera images and the LIDAR_TOP point cloud
-  (`.pcd.bin`, 5 floats per point), fused by the notebook's BEVFusion encoder.
+- **BEV, sensor version (notebook Part 1):** the 6 keyframe camera images and the
+  LIDAR_TOP point cloud (`.pcd.bin`, 5 floats per point), fused by the BEVFusion encoder.
+- **BEV, annotation raster (notebook Part 2, the world model):** the same
+  `sample_annotation` boxes as object-centric, rasterised in the t0 ego frame into a
+  3 × 200 × 200 occupancy grid (0.5 m cells). No camera or LiDAR file is read, so the JSON
+  tables are enough — for trainval too.
 - **All:** ego poses for trajectories and for moving data between ego and world frames.
 
 Only keyframe records (`is_key_frame = true`) are used; `sample_data.json` also
@@ -44,7 +48,20 @@ Nothing to do by hand for mini: both notebooks download it themselves, and
 `paths.data_root` (`data/nuscenes`, gitignored) and the usual Colab / Kaggle folders,
 and otherwise streams the archive and keeps only the JSON tables (~40 MB). For the
 full dataset, register at nuscenes.org, extract the archives into one folder with
-`samples/`, `sweeps/`, `maps/` and `v1.0-*/`, and point `$NUSCENES_ROOT` to it. Raw
+`samples/`, `sweeps/`, `maps/` and `v1.0-*/`, and point `$NUSCENES_ROOT` to it.
+
+For the annotation-raster BEV and the object-centric representation only the tables are
+needed: download **`v1.0-trainval_meta`** (JSON only, no sensor data) instead of the ten
+sensor blobs, extract it so that `<root>/v1.0-trainval/sample.json` exists, and set
+`NUSCENES_ROOT=<root>`. Downloading needs a nuscenes.org account, so this cannot be automated
+(`find_or_download` fetches mini only). The official splits are
+`tables.split_scene_names("train")` / `("val")` (700 / 150 scenes,
+`src/skynet/data/splits.py`); `mini_train` / `mini_val` remain for mini.
+
+On trainval build windows with `LazySceneWindows` (stores `(scene, t0)` and renders a window
+when read), not `extract_scene_windows`: at 0.5 m a window's rasters take 4.3 MB, so the
+~27k trainval windows would need ~115 GB up front. On Kaggle, upload the extracted
+`v1.0-trainval/` folder as a private dataset; the notebook finds it under `/kaggle/input`. Raw
 archives are never committed; their checksums go to `data/raw/CHECKSUMS.txt`.
 
 ## Personal data

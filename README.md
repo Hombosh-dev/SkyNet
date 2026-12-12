@@ -8,7 +8,8 @@ A reproducible benchmark of world models for autonomous driving on nuScenes. We 
 | Representation | What the model sees | Status |
 |---|---|---|
 | **Object-centric** | Every agent as a feature vector (box, heading, velocity, class) | Scene tensor + baselines, `ObjectCentric_Representation.ipynb` |
-| **BEV** | Camera + LiDAR fused into a top-down grid | BEVFusion encoder + EgoPlanner in the notebook |
+| **BEV (sensors)** | Camera + LiDAR fused into a top-down grid | BEVFusion encoder + EgoPlanner, notebook Part 1 |
+| **BEV (annotation raster)** | The same 3D boxes as object-centric, rasterised into a 3 × 200 × 200 occupancy grid (0.5 m cells) | `BEVWorldModel` forecasting 6 future frames, notebook Part 2 |
 | **Latent BEV** | The BEV grid compressed by an autoencoder | Planned |
 
 ---
@@ -55,12 +56,34 @@ Planning displacement error ($L_2$ in meters, lower is better) on the held-out n
 
 67 keyframes of the 2 held-out scenes; the planner was trained on 267 keyframes of `mini_train`. The planner does **not** beat constant velocity yet (+15% average L2): it fits the training set (train L1 0.11 m) but the encoder has no trained weights, so the BEV features carry little usable scene information and the learned correction does not generalise. Both are far ahead of zero motion (the ego drives ~10 m/s), and the error grows ~6× from 1 s to 3 s. The midterm numbers (one training scene, constant velocity read from the first future waypoint, planner output replaced by ground truth + noise) are kept in [`results/experiments.md`](results/experiments.md) for reference.
 
+### BEV world model (annotation raster)
+
+The world-model experiment does **not** use the camera + LiDAR encoder above. It rasterises the
+nuScenes 3D boxes and ego poses — the same annotations as the object-centric representation — into
+occupancy grids (`src/skynet/eval/ood.py`, 0.5 m cells: on 1 m cells 59% of pedestrians vanish
+from the raster), so "object tensor vs BEV grid" is compared on identical inputs and perception
+error is excluded. `BEVWorldModel` (`src/skynet/models/bev/`) takes 3 past frames and a
+constant-velocity forecast and predicts 6 future frames as a correction to it.
+
+Occupancy IoU on `mini_val` (65 windows; cut-off of each method tuned on 2 held-out training scenes):
+
+| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ |
+|---|:---:|:---:|:---:|:---:|
+| Persistence | 0.729 | 0.644 | 0.592 | 0.655 |
+| Constant velocity | **0.843** | **0.712** | **0.615** | **0.723** |
+| BEVWorldModel | 0.833 | 0.708 | 0.615 | 0.719 |
+
+On par with constant velocity, not better: mini gives ~200 training windows. The real run needs
+`v1.0-trainval` — only its JSON tables (`v1.0-trainval_meta`), since this BEV uses no sensor data;
+see [`data/README.md`](data/README.md).
+
 ### Interactive Notebook
 
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/drive/1YeEyVRbss4Hso4vLeKOXteIkVWSV40oY)
 
 * **Location:** [`notebooks/BEVFusion_Encoder.ipynb`](notebooks/BEVFusion_Encoder.ipynb)
-* **Zero-Touch Execution:** Automatically downloads and unpacks nuScenes mini if not present, runs multimodal forward pass, verifies acceptance criteria, benchmarks baselines, and generates animated driving simulations.
+* **Part 1 (sensor BEV):** automatically downloads and unpacks nuScenes mini if not present, runs the multimodal forward pass, verifies acceptance criteria, benchmarks baselines, and generates animated driving simulations.
+* **Part 2 (BEV world model):** needs only the JSON tables (mini is downloaded automatically; for trainval set `VERSION` and `NUSCENES_ROOT`). Windows are rendered lazily (`LazySceneWindows` + a `DataLoader`), so the ~27k trainval windows need a few GB of RAM, not ~115 GB; on Kaggle attach the `v1.0-trainval/` tables as a dataset and use *Save & Run All*.
 
 ---
 
