@@ -1,16 +1,18 @@
 # 🚗 SkyNet: Which Scene Representation Is Best for a Driving World Model?
 
-A reproducible benchmark of world models for autonomous driving on nuScenes. We compare three ways to represent the same road scene — **object-centric**, **Bird's-Eye View (BEV)** and **latent BEV** — and measure which one predicts future scene states most accurately and stably under a single shared protocol (3 past frames → 6 future frames, 1/2/3 s horizons).
+A reproducible benchmark of world models for autonomous driving on nuScenes. Planned as three ways to represent the same road scene — **object-centric**, **Bird's-Eye View (BEV)** and **latent BEV** — we compare the first two (latent BEV was dropped to spend the time on a deeper comparison, see below) by how accurately they predict future scene states under a single shared protocol (3 past frames → 6 future frames, 1/2/3 s horizons).
 
 ![lint](https://github.com/Hombosh-dev/SkyNet/actions/workflows/lint.yml/badge.svg)
 ![license](https://img.shields.io/badge/license-MIT-blue.svg)
 
+**Main result** (`v1.0-trainval`, 150 `val` scenes, 4 819 windows, one seed): on ideal annotations, the object-centric world model forecasts better than the BEV one (occupancy IoU avg 0.691 vs 0.681, Chamfer Distance 3.639 vs 3.726 m), and the gap is not explained by extra input information. See [Results](#results).
+
 | Representation | What the model sees | Status |
 |---|---|---|
-| **Object-centric** | Every agent as a feature vector (box, heading, velocity, class) | Scene tensor + baselines, `ObjectCentric_Representation.ipynb` |
-| **BEV (sensors)** | Camera + LiDAR fused into a top-down grid | BEVFusion encoder + EgoPlanner, notebook Part 1 |
+| **Object-centric** | Every agent as a feature vector (box, heading, velocity, class) | Scene tensor, baselines and `ObjectWorldModel` (`src/skynet/models/object_centric/`) |
+| **BEV (sensors)** | Camera + LiDAR fused into a top-down grid | BEVFusion encoder + EgoPlanner, notebook Part 1 (does not beat constant velocity) |
 | **BEV (annotation raster)** | The same 3D boxes as object-centric, rasterised into a 3 × 200 × 200 occupancy grid (0.5 m cells) | `BEVWorldModel` forecasting 6 future frames, notebook Part 2 |
-| **Latent BEV** | The BEV grid compressed by an autoencoder | Planned |
+| **Latent BEV** | The BEV grid compressed by an autoencoder | **Not done** (dropped by the team; the comparison covers two representations) |
 
 ---
 
@@ -33,6 +35,18 @@ A reproducible benchmark of world models for autonomous driving on nuScenes. We 
 | Constant Velocity | **0.18** | **0.33** | **0.50** | **0.98** | **10.7%** |
 
 All 10 mini scenes convert without object loss (18,538 annotations → 18,538 tensor entries; e.g. scene-0061 is `[39, 227, 11]`); 16,295 agent windows are evaluated. Constant velocity cuts the 3 s endpoint error 4× compared with persistence, so it is the bar for a learned object-centric model. Absolute errors are small because many agents are static (barriers, cones, parked cars), for which persistence is exact; the 10.7% misses are agents that turn, brake or start moving, or are seen for the first time at t0 (velocity still unknown, so it is 0).
+
+### Object-centric world model
+
+`ObjectWorldModel` (`src/skynet/models/object_centric/world_model.py`) is the counterpart of the BEV
+model under the same protocol. Each agent seen at t0 is a vector (3 past frames of position, velocity
+and heading, size, class, its constant-turn forecast) **in its own frame**; two rounds of message
+passing over the 16 nearest neighbours let agents react to each other, and the drivable area is
+sampled on a small grid around each agent. It predicts a correction to the constant-turn positions
+(zero-initialised head, so untrained = the physical forecast), trained with a smooth-L1 loss on
+the displacement. Its boxes are rasterised with the same function as the ground truth, so IoU and
+Chamfer Distance are measured exactly as for BEV. Agents that appear after t0 are not predicted by
+the object model or by the constant-turn baseline.
 
 ---
 
@@ -62,20 +76,14 @@ The world-model experiment does **not** use the camera + LiDAR encoder above. It
 nuScenes 3D boxes and ego poses — the same annotations as the object-centric representation — into
 occupancy grids (`src/skynet/eval/ood.py`, 0.5 m cells: on 1 m cells 59% of pedestrians vanish
 from the raster), so "object tensor vs BEV grid" is compared on identical inputs and perception
-error is excluded. `BEVWorldModel` (`src/skynet/models/bev/`) takes 3 past frames and a
-constant-velocity forecast and predicts 6 future frames as a correction to it.
+error is excluded.
 
-Occupancy IoU on `mini_val` (65 windows; cut-off of each method tuned on 2 held-out training scenes):
-
-| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ |
-|---|:---:|:---:|:---:|:---:|
-| Persistence | 0.729 | 0.644 | 0.592 | 0.655 |
-| Constant velocity | **0.843** | **0.712** | **0.615** | **0.723** |
-| BEVWorldModel | 0.833 | 0.708 | 0.615 | 0.719 |
-
-On par with constant velocity, not better: mini gives ~200 training windows. The real run needs
-`v1.0-trainval` — only its JSON tables (`v1.0-trainval_meta`), since this BEV uses no sensor data;
-see [`data/README.md`](data/README.md).
+`BEVWorldModel` (`src/skynet/models/bev/world_model.py`) is a U-Net. Its input is the 3 past frames
+(3 × 3 × 200 × 200), a constant-turn forecast of the 6 future frames and, optionally, the drivable
+area as one more channel. It predicts a **residual in logit space on top of the forecast**; the last
+layer starts at zero, so an untrained model equals the physical forecast and training can only
+improve on it. Loss: soft-IoU of the union map plus a little BCE. The epoch and the occupancy cut-off
+are chosen on 50 held-out training scenes, never on the test set.
 
 ### Interactive Notebook
 
@@ -89,7 +97,79 @@ see [`data/README.md`](data/README.md).
 
 ## Evaluation protocol
 
-All representations use the same data split, horizons (1/2/3 s = 2/4/6 keyframes at 2 Hz) and baselines (persistence, constant velocity). Shared metrics: ego **L2** and **collision rate** (`src/skynet/eval/planning_metrics.py`), **Chamfer Distance** on point clouds and **FID** on images (`reconstruction_metrics.py`). Representation-specific metrics (ADE / FDE for object-centric) are reported alongside, with their limitations documented.
+All representations use the same data split, horizons (1/2/3 s = 2/4/6 keyframes at 2 Hz) and
+baselines (persistence, constant velocity, constant turn). Metrics: occupancy **IoU** at 1/2/3 s
+(a cell is occupied in the truth if a box touches it, in the prediction above a cut-off tuned on
+dev scenes), **Chamfer Distance** of the occupied cells, and **ADE / FDE** of agent trajectories.
+Differences between methods are tested with a **paired bootstrap over scenes** (2 000 draws, 95%
+interval): scenes, not windows, are resampled because windows of one scene are strongly correlated.
+Ego **L2** and **collision rate** (`planning_metrics.py`) and **FID** (`reconstruction_metrics.py`)
+are kept for the sensor-BEV part. Seed 42 everywhere.
+
+## Results
+
+`v1.0-trainval` (metadata only), test on the 150 `val` scenes = 4 819 windows; the occupancy cut-off of
+each method is tuned on the last 50 training scenes. One training seed per model unless stated.
+
+| Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ | CD avg (m) ↓ |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Persistence | 0.595 | 0.512 | 0.460 | 0.522 | 5.602 |
+| Constant velocity | 0.806 | 0.644 | 0.529 | 0.660 | 3.757 |
+| Constant turn + still (baseline) | 0.815 | 0.662 | 0.549 | 0.675 | 3.720 |
+| BEV world model (road map, 36 epochs) | 0.812 | 0.669 | 0.563 | 0.681 | 3.726 |
+| **Object-centric world model (road map)** | **0.823** | **0.682** | **0.569** | **0.691** | **3.639** |
+
+- **BEV against its baseline:** +0.0058 IoU avg over constant turn (95% interval [+0.0040, +0.0075]),
+  but −0.0022 at 1 s, and no gain in Chamfer Distance.
+- **Object-centric against BEV:** +0.0100 IoU avg (interval [+0.0072, +0.0131]), better at every
+  horizon, and the only learned model that lowers Chamfer Distance. Trajectories (ADE at 1 / 2 / 3 s):
+  0.1146 / 0.1958 / 0.2900 m against 0.1340 / 0.2426 / 0.3716 m for constant turn.
+
+**Why is BEV behind?** Ablations on the same windows ([`results/bev_trainval_findings.md`](results/bev_trainval_findings.md), section 14):
+
+| Object-centric variant | IoU Avg | CD (m) | Gain over BEV (95% interval) |
+|---|:---:|:---:|:---:|
+| full | 0.6913 | 3.639 | +0.0100 [+0.0072, +0.0131] |
+| without neighbour messages | 0.6862 | 3.654 | +0.0050 [+0.0032, +0.0069] |
+| without road map | 0.6920 | 3.636 | +0.0108 [+0.0079, +0.0139] |
+| neither (one agent's own history only) | 0.6894 | 3.664 | +0.0081 [+0.0059, +0.0104] |
+
+The BEV forecast is not grown or blurred (predicted / true area ≈ 1.00); it puts the right amount of
+occupancy in the wrong cells more often (recall at 3 s 0.752 against 0.775). Even a model that sees
+nothing but one agent's history beats it, so the advantage is not extra input information. Rendering
+the t0 agents at their true positions gives IoU 0.8266, so most of the remaining margin is in
+forecasting where agents go.
+
+**Limits.** Ideal annotations (no perception noise, so this says nothing about camera or LiDAR
+pipelines); the two models differ in representation and in training objective at once (agent-frame
+displacement loss vs pixel-space soft-IoU), so the conclusion holds for these two trained systems;
+one seed (a seed study of the object-centric variants is in `scripts/object_seeds.py`); two cities;
+open loop only. The sensor-BEV planner of Part 1 does not beat constant velocity. The full log,
+including negative results, is in [`results/experiments.md`](results/experiments.md) and
+[`results/bev_trainval_findings.md`](results/bev_trainval_findings.md).
+
+## Reproduce the key numbers
+
+Needs the `v1.0-trainval` metadata (JSON tables and `maps/`, from nuscenes.org; see
+[`data/README.md`](data/README.md)) and the BEV checkpoint (not committed, see
+[`models/README.md`](models/README.md)). About 1 hour on one GPU (we ran it on Kaggle):
+
+```bash
+pip install -r requirements.txt && pip install -e .
+python scripts/compare_representations.py --root <NUSCENES_ROOT> --version v1.0-trainval --bev bev_world_model.pt
+```
+
+This trains the object-centric model, tunes every cut-off on dev, and prints the table above, the
+paired bootstraps and ADE / FDE. The ablations and the seed study:
+
+```bash
+python scripts/ablate_representations.py --root <NUSCENES_ROOT> --bev bev_world_model.pt --object-checkpoint object_world_model.pt
+python scripts/object_seeds.py --root <NUSCENES_ROOT> --bev bev_world_model.pt --object-checkpoint object_world_model.pt
+```
+
+The BEV model itself is trained by Part 2 of `notebooks/BEVFusion_Encoder.ipynb` (18 epochs, then
+18 more from that checkpoint with `INIT_CHECKPOINT`; `SEED` sets the seed). Without the data, `pytest tests/`
+checks the pipeline on synthetic nuScenes tables.
 
 ---
 
@@ -97,14 +177,16 @@ All representations use the same data split, horizons (1/2/3 s = 2/4/6 keyframes
 
 ```
 .
-├── src/skynet/           # Package: config, nuScenes reader/download, object-centric representation, baselines, metrics
-├── notebooks/            # BEVFusion_Encoder.ipynb (BEV), ObjectCentric_Representation.ipynb (object-centric)
-├── tests/                # pytest suite for config, metrics, nuScenes reader, object-centric representation
+├── src/skynet/           # Package: config, nuScenes reader/download, representations, baselines, metrics
+│   ├── models/bev/           # BEVWorldModel, training, test-time augmentation / ensemble
+│   └── models/object_centric/  # ObjectWorldModel, training
+├── notebooks/            # BEVFusion_Encoder.ipynb (BEV, training), ObjectCentric_Representation.ipynb
+├── tests/                # pytest suite (config, metrics, nuScenes reader, both world models)
 ├── config/default.yaml   # Representation switch, frame counts, horizons, paths
 ├── data/                 # Data card and raw archive checksums
 ├── models/               # Model checkpoints and weights documentation
-├── results/              # metrics.json, object_centric_metrics.json, experiments.md
-├── scripts/              # object_centric_report.py, slide generator
+├── results/              # experiments.md, bev_trainval_findings.md, metrics
+├── scripts/              # compare_representations.py, ablate_representations.py, object_seeds.py, bev_*.py
 ├── app/                  # Interactive demo (planned)
 ├── docs/                 # Proposal, slides, and project documentation
 └── .github/workflows/    # CI lint workflow
@@ -127,6 +209,34 @@ pytest tests/
 # Code quality and style checks
 flake8 src/ scripts/ tests/ && black --check src/ scripts/ tests/ && isort --check src/ scripts/ tests/
 ```
+
+---
+
+## AI usage
+
+Tools: **Claude Code** (Anthropic), used by Vasylchenko. It was used to write and refactor code (the BEV and
+object-centric world models, training and evaluation scripts, the bootstrap, the ablation and seed
+scripts, tests), to run local checks, and to draft the results text. No data was generated or
+labelled with it, and no model weights come from it.
+
+How the output was checked: the test suite (`pytest`) and lint run in CI; training and evaluation
+ran on Kaggle, not only on the machine where the code was written; every claim about a difference
+rests on a paired bootstrap over scenes, and explanations were tested by ablations instead of being
+asserted (one explanation, that BEV blurs its boxes, was refuted this way and removed). Numbers in
+`results/` are copied from run outputs.
+<!-- Author: describe how you reviewed the code (the course asks that every line can be explained) and add every other AI tool used by any member, including any that launched the Kaggle runs. -->
+
+## Contribution statement
+
+- **Vasylchenko:** BEV world model (model, motion prior, training, test-time augmentation and ensemble),
+  trainval experiments and bootstrap, the object-centric world model, the comparison, ablations and
+  seed study.
+- **Hombosh:** shared config and metrics (L2, collision rate, Chamfer Distance, FID), the OOD harness,
+  the road-map channel, the trainval write-up, CI and lint.
+- **Bobas:** object-centric scene representation and baselines, BEVFusion encoder and EgoPlanner
+  (Part 1), the midterm slides.
+
+<!-- Confirm with the team before submission: "All members agree with this split." -->
 
 ---
 

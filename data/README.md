@@ -70,6 +70,15 @@ Camera images show people and licence plates in public spaces; nuScenes blurs fa
 and plates. We use images only as model inputs and do not publish them beyond
 illustrative figures.
 
+## Risks of application
+
+A driving world model is a safety-critical component if it is ever used for planning. Ours is a
+research benchmark: open loop (it forecasts, nothing is controlled), on annotated boxes without
+perception noise, trained and tested on two cities. Its numbers must not be read as evidence that
+it is safe on the road. It also forecasts only the agents seen at t0 (an agent appearing from behind
+an obstacle is missed) and beats a physical baseline by a small margin, so it should not replace one.
+nuScenes is licensed for non-commercial use (CC BY-NC-SA 4.0), and so are models trained on it.
+
 ## Known limitations and biases
 
 - Mini has 10 scenes: every number on it is a pipeline check, not a scientific result.
