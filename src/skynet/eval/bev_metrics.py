@@ -191,6 +191,41 @@ def score_contenders(
     return scenes, {k: np.asarray(v, dtype=np.float64) for k, v in iou.items()}, cd
 
 
+def cell_counts(
+    contenders: dict[str, ThresholdedPredictor], windows: Sequence[SceneWindow]
+) -> dict[str, np.ndarray]:
+    """Occupied cells of every method against the truth, pooled over ``windows``.
+
+    Returns ``{name: (3, 3) int}``: rows are 1 s, 2 s, 3 s, columns are true positives, false
+    positives (predicted but empty) and false negatives (occupied but missed). They tell a
+    blurred or grown forecast (many false positives) from a misplaced one (both kinds).
+    """
+    counts = {k: np.zeros((len(HORIZON_STEPS), 3), dtype=np.int64) for k in contenders}
+    for win in windows:
+        for name, predictor in contenders.items():
+            _, pred = predictor.predict_window(win)
+            for h, n in enumerate(HORIZON_STEPS.values()):
+                p = pred[n - 1].max(dim=0).values >= predictor.threshold
+                g = win.gt_bev[n - 1].max(dim=0).values >= GT_THRESHOLD
+                counts[name][h] += [
+                    (p & g).sum().item(),
+                    (p & ~g).sum().item(),
+                    (~p & g).sum().item(),
+                ]
+    return counts
+
+
+def format_cell_counts(counts: dict[str, np.ndarray]) -> str:
+    """Precision, recall and predicted / true area (1 = right size) at 1 s, 2 s, 3 s."""
+    lines = [f"{'':24s}  {'precision':>20s}  {'recall':>20s}  {'area ratio':>20s}"]
+    for name, c in counts.items():
+        tp, fp, fn = (c[:, i].astype(float) for i in range(3))
+        columns = (tp / (tp + fp), tp / (tp + fn), (tp + fp) / (tp + fn))
+        cells = ["  ".join(f"{v:.3f}" for v in col) for col in columns]
+        lines.append(f"{name:24s}  {cells[0]:>20s}  {cells[1]:>20s}  {cells[2]:>20s}")
+    return "\n".join(lines)
+
+
 def format_scores(iou: dict[str, np.ndarray], cd: dict[str, float]) -> str:
     """The table of ``score_contenders``."""
     lines = [f"{'method':24s}  IoU 1s  IoU 2s  IoU 3s  IoU avg  CD avg (m)"]

@@ -267,3 +267,25 @@ What this does and does not show:
   from the run output; only the values above were.
 - Latent BEV and a perception front end are not tested, so this answers the question for
   annotation-level inputs only.
+
+## 14. Ablations: why is BEV behind? (`scripts/ablate_representations.py`)
+
+Section 13 leaves the cause open. The BEV model already receives the constant-turn forecast as an
+input raster, so it does not have to infer velocity from pixel shifts. What differs is the output
+and the objective: the BEV model adds a residual to occupancy logits under a soft-IoU loss, the
+object model moves each agent's box under a displacement loss. The script runs, on the same
+windows and cut-off tuning as section 13:
+
+1. **Rendering ceiling.** `oracle positions` draws the t0 agents at their true positions with the
+   prior's headings, like the object model draws its own. It bounds what any such model can score
+   and shows how much of the 0.691 is still open.
+2. **Where BEV loses.** Precision, recall and predicted / true area of the occupied cells for
+   constant turn, BEV and the object model. An area ratio above 1 with low precision means a grown
+   or blurred forecast; a misplaced one loses precision and recall together.
+3. **Information.** The object model retrained without neighbour messages (`no-neighbours`),
+   without the road map (`no-map`) and without both (`neither`, one agent's own history).
+   If `neither` still beats BEV, the gap comes from the representation and the loss, not from
+   what the models see.
+
+Checked on mini only (pipeline, 3 epochs): the numbers there say nothing about the cause.
+**Not run on trainval yet.**

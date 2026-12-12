@@ -2,8 +2,9 @@ import math
 
 import torch
 
-from skynet.baselines.bev import ConstantTurnBEVPredictor
+from skynet.baselines.bev import ConstantTurnBEVPredictor, OraclePositionPredictor
 from skynet.data.nuscenes import NuScenesTables
+from skynet.eval.bev_metrics import ThresholdedPredictor, cell_counts, occupancy_iou
 from skynet.eval.ood import BEVSpec, extract_scene_windows
 from skynet.models.object_centric.world_model import (
     MAP_AHEAD,
@@ -67,3 +68,24 @@ def test_training_never_ends_worse_than_the_prior_on_dev(make_nuscenes):
     model = ObjectWorldModel(hidden=16)
     history = train_object_model(model, items, items, epochs=3, batch_size=2)
     assert len(history["dev"]) >= 1 and all(math.isfinite(v) for v in history["dev"])
+
+
+def test_model_without_neighbour_messages_still_starts_at_the_prior(make_nuscenes):
+    window = _windows(make_nuscenes)[0]
+    _, ours = ObjectPredictor(ObjectWorldModel(hidden=16, layers=0), SPEC).predict_window(window)
+    _, prior = ConstantTurnBEVPredictor(SPEC).predict_window(window)
+    assert torch.equal(ours, prior)
+
+
+def test_oracle_positions_are_no_worse_than_the_prior_and_counts_add_up(make_nuscenes):
+    windows = _windows(make_nuscenes)
+    oracle, prior = OraclePositionPredictor(SPEC), ConstantTurnBEVPredictor(SPEC)
+    step = 5
+    for win in windows:
+        best = occupancy_iou(oracle.predict_window(win)[1][step], win.gt_bev[step], 0.5)
+        base = occupancy_iou(prior.predict_window(win)[1][step], win.gt_bev[step], 0.5)
+        if best is not None and base is not None:
+            assert best >= base - 1e-9
+    counts = cell_counts({"prior": ThresholdedPredictor(prior, 0.5, SPEC)}, windows)["prior"]
+    truth = sum(int((w.gt_bev[5].max(dim=0).values >= 0.1).sum()) for w in windows)
+    assert counts[2, 0] + counts[2, 2] == truth  # hits + misses are the occupied cells

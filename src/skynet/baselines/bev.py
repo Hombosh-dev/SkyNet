@@ -134,3 +134,23 @@ class ConstantVelocityBEVPredictor:
     def predict_window(self, window: SceneWindow) -> tuple[list[torch.Tensor], torch.Tensor]:
         pred = constant_velocity_bev(window, self.spec)
         return [bev_to_point_cloud(frame, self.spec) for frame in pred], pred
+
+
+class OraclePositionPredictor:
+    """Upper bound of rendering the t0 agents' boxes: their true future positions.
+
+    Boxes keep the size and the headings of the constant-turn prior and are drawn by the same
+    function as every other forecast, so this is the best a model that only moves the agents
+    seen at t0 can score. Steps without an annotation keep the prior position.
+    """
+
+    def __init__(self, spec: BEVSpec = BEVSpec()):
+        self.spec = spec
+
+    def predict_window(self, window: SceneWindow) -> tuple[list[torch.Tensor], torch.Tensor]:
+        positions, headings = constant_turn_tracks(window)
+        if len(positions):
+            truth = window.future_agent_xy.to(positions.dtype)
+            positions = torch.where(window.future_agent_valid[..., None], truth, positions)
+        pred = rasterise_tracks(window, positions, headings, self.spec)
+        return [bev_to_point_cloud(frame, self.spec) for frame in pred], pred
