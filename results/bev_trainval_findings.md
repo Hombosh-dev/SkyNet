@@ -259,9 +259,9 @@ What this does and does not show:
 - On ideal annotations (no perception noise), with one seed and the same input, prior and metric,
   the object-centric representation forecasts occupancy better than the BEV raster, although its
   model is the first untuned version and the BEV one was tuned over many runs.
-- The comparison is not neutral. The object model gets each agent's box size and history and
-  rasterises its boxes with the ground-truth function, so it never has to generate shapes; the BEV
-  model must. Part of the gap is the cost of generating occupancy cell by cell.
+- The comparison is not neutral: the object model gets each agent's box size and history and
+  rasterises its boxes with the ground-truth function. Section 14 tests whether that explains the
+  gap; it does not (the BEV forecast has the right area), the cause is where agents are placed.
 - Its cut-off is the lowest of the grid (0.1), like the prior's, so it sits on the grid edge.
 - Per-horizon intervals and the object-centric minus constant-turn intervals were not recorded
   from the run output; only the values above were.
@@ -287,5 +287,44 @@ windows and cut-off tuning as section 13:
    If `neither` still beats BEV, the gap comes from the representation and the loss, not from
    what the models see.
 
-Checked on mini only (pipeline, 3 epochs): the numbers there say nothing about the cause.
-**Not run on trainval yet.**
+### Trainval result
+
+Run by a teammate on Kaggle, same `val` windows (150 scenes, 4 819), road map on, one seed per
+model. Only the values read from the run summary are recorded.
+
+**1. Rendering ceiling.** `oracle positions`: IoU avg **0.8266**, CD 3.398 m. BEV (0.6812) and
+every object model (0.6862 to 0.6920) are far below it, so the open margin is in forecasting where
+agents go, not in drawing them. The ceiling is not 1 and its CD is not 0: headings come from the
+prior and agents that appear after t0 are never drawn. It also assumes a known future, so part of
+the margin is not reachable by any deterministic forecast.
+
+**2. Where BEV loses.** The BEV forecast does not grow or blur: its predicted / true area is about
+1.00. At 3 s its precision is 0.758 and its recall 0.752. The object model has the higher recall
+(0.915 / 0.841 / 0.775 at 1 / 2 / 3 s) and, at 1 s and 2 s, the higher precision (0.913 / 0.827).
+So BEV puts the right amount of occupancy in the wrong cells more often; it is not inflating boxes.
+
+**3. Information.** IoU and CD on `val`; the gain is over BEV, 95% interval over scenes.
+
+| Variant | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD (m) | Gain over BEV (avg) |
+|---|---|---|---|---|---|---|
+| BEV (36 epochs + map) | 0.8124 | 0.6685 | 0.5625 | 0.6812 | 3.726 | - |
+| object full | 0.8232 | 0.6816 | 0.5691 | 0.6913 | 3.639 | +0.0100 [+0.0072, +0.0131] |
+| object no-neighbours | 0.8197 | 0.6760 | 0.5629 | 0.6862 | 3.654 | +0.0050 [+0.0032, +0.0069] |
+| object no-map | 0.8231 | 0.6824 | 0.5706 | 0.6920 | 3.636 | +0.0108 [+0.0079, +0.0139] |
+| object neither | 0.8239 | 0.6790 | 0.5652 | 0.6894 | 3.664 | +0.0081 [+0.0059, +0.0104] |
+
+- `neither` sees only one agent's own history, no neighbours and no map, yet it beats the BEV model
+  (which sees the whole scene and the map): +0.0081 avg, +0.0113 at 1 s, +0.0103 at 2 s; at 3 s the
+  gain (+0.0025) is within noise. The advantage is therefore not extra input information.
+- Neighbour messages help (full 0.6913 against no-neighbours 0.6862). The road map does not help
+  the object model: no-map is level with full (0.6920 against 0.6913, a difference this small is
+  within what one seed can move).
+
+What this settles and what it does not:
+
+- It rules out "the object model just sees more" and "BEV blurs or grows its boxes".
+- It cannot separate the representation from the objective: the object model is trained on agent
+  displacements in each agent's own frame, the BEV model on a pixel-space soft-IoU. Both differ at
+  once, so "object-centric is the better representation" holds for these two trained systems, and
+  a BEV trained with another objective is not tested.
+- One seed per model, ideal annotations, no perception noise.
