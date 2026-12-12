@@ -328,3 +328,9 @@ What this settles and what it does not:
   once, so "object-centric is the better representation" holds for these two trained systems, and
   a BEV trained with another objective is not tested.
 - One seed per model, ideal annotations, no perception noise.
+
+Seeds: the differences between variants above (for instance no-map against full, 0.0007) are
+smaller than what one seed can move. `scripts/object_seeds.py` repeats the four object variants
+with seeds 42, 43, 44 and prints the seed-to-seed standard deviation, the noise floor of these
+comparisons. The BEV model is trained once (hours per seed); the notebook reads `SEED` from the
+environment to repeat it. **Not run on trainval yet.**
