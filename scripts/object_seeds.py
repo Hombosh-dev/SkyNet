@@ -51,6 +51,12 @@ def main() -> None:
     ap.add_argument("--version", default="v1.0-trainval")
     ap.add_argument("--bev", required=True, help="BEVWorldModel checkpoint")
     ap.add_argument("--object-checkpoint", help="the full object model of seed 42")
+    ap.add_argument(
+        "--extra-bev",
+        nargs="*",
+        default=[],
+        help="more BEV checkpoints (other seeds of the same recipe) for the BEV noise floor",
+    )
     ap.add_argument("--variants", nargs="*", default=list(VARIANTS), choices=list(VARIANTS))
     ap.add_argument("--seeds", nargs="*", type=int, default=[42, 43, 44])
     ap.add_argument("--epochs", type=int, default=30)
@@ -122,6 +128,13 @@ def main() -> None:
         "constant turn": ConstantTurnBEVPredictor(BEV_SPEC),
         "BEV": BEVPredictor(bev, BEV_SPEC, device),
     }
+    for path in args.extra_bev:
+        saved = torch.load(path, map_location="cpu", weights_only=False)
+        if saved["model_kw"].get("use_map", False) != bev.use_map:
+            raise ValueError(f"{path} and --bev differ in the road map input")
+        other = BEVWorldModel(**saved["model_kw"])
+        other.load_state_dict(saved["state_dict"])
+        predictors[f"BEV {Path(path).stem}"] = BEVPredictor(other, BEV_SPEC, device)
     for name in args.variants:
         for seed in args.seeds:
             model = object_model(name, seed)
@@ -138,7 +151,12 @@ def main() -> None:
 
     bev_avg, prior_avg = avg("BEV"), avg("constant turn")
     print(f"\ntest: {len(test_names)} scenes, {len(test)} windows, road map: {bev.use_map}")
-    print(f"IoU avg: constant turn {prior_avg:.4f}, BEV {bev_avg:.4f}\n")
+    print(f"IoU avg: constant turn {prior_avg:.4f}, BEV {bev_avg:.4f}")
+    if args.extra_bev:
+        runs = [bev_avg] + [avg(f"BEV {Path(p).stem}") for p in args.extra_bev]
+        spread = f"std {np.std(runs, ddof=1):.4f}"
+        print("BEV checkpoints " + ", ".join(f"{v:.4f}" for v in runs) + f" ({spread})")
+    print()
     header = "".join(f"  s{s:<6d}" for s in args.seeds)
     print(f"{'variant':16s}{header}  {'mean':>7s}  {'std':>6s}  {'gain over BEV (min..max)':>26s}")
     for name in args.variants:
