@@ -122,8 +122,9 @@ results are in [`bev_trainval_findings.md`](bev_trainval_findings.md).
 |---|:---:|:---:|:---:|:---:|:---:|
 | Persistence | 0.595 | 0.512 | 0.460 | 0.522 | 5.602 |
 | Constant velocity | 0.806 | 0.644 | 0.529 | 0.660 | 3.757 |
-| Constant turn + still | **0.815** | 0.662 | 0.549 | 0.675 | **3.720** |
-| BEVWorldModel + road map | 0.812 | **0.669** | **0.563** | **0.681** | 3.726 |
+| Constant turn + still | 0.815 | 0.662 | 0.549 | 0.675 | 3.720 |
+| BEVWorldModel + road map | 0.812 | 0.669 | 0.563 | 0.681 | 3.726 |
+| Object-centric world model + road map | **0.823** | **0.682** | **0.569** | **0.691** | **3.639** |
 
 ## Latent BEV representation
 

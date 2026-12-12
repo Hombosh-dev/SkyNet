@@ -235,7 +235,35 @@ the same road map when the BEV checkpoint uses it, and its forecast boxes are ra
 same function as the ground truth. The script reports IoU, CD, paired scene bootstrap and ADE / FDE
 on the same windows.
 
-**No trainval result yet.** It has only been run on mini as a pipeline check (195 training windows),
-which says nothing about which representation is better. Limits to keep in mind when reading it:
-this is a first, untuned object model; it corrects positions only (headings stay those of the
-prior); its epoch is chosen by dev displacement loss, the BEV one by dev IoU.
+### Trainval result
+
+Run by a teammate on Kaggle (62 min), `val`: 150 scenes, 4 819 windows, road map on for both
+learned models, one seed each. The BEV model is the 36-epoch map model of section 12.
+
+| Method | cut-off | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD avg (m) |
+|---|---|---|---|---|---|---|
+| Constant turn + still | 0.1 | 0.8146 | 0.6622 | 0.5492 | 0.6753 | 3.720 |
+| BEV (map, 36 epochs) | 0.3 | 0.8124 | 0.6685 | 0.5625 | 0.6812 | 3.726 |
+| Object-centric (map) | 0.1 | **0.8232** | **0.6816** | **0.5691** | **0.6913** | **3.639** |
+
+- Paired scene bootstrap, BEV minus object-centric: avg -0.0100 [-0.0131, -0.0072]. The
+  object-centric model is better at every horizon (all intervals reported as significant) and is
+  the only learned model that also lowers Chamfer Distance (3.639 m against 3.720 m for the prior).
+- It beats constant turn already at 1 s (+0.0084), where the BEV model is significantly worse
+  (-0.0022).
+- Trajectories (ADE at 1 / 2 / 3 s, FDE at 3 s, metres): constant turn 0.1340 / 0.2426 / 0.3716,
+  FDE 0.7504; object-centric 0.1146 / 0.1958 / 0.2900, FDE 0.5654. ADE drops by 14% / 19% / 22%.
+
+What this does and does not show:
+
+- On ideal annotations (no perception noise), with one seed and the same input, prior and metric,
+  the object-centric representation forecasts occupancy better than the BEV raster, although its
+  model is the first untuned version and the BEV one was tuned over many runs.
+- The comparison is not neutral. The object model gets each agent's box size and history and
+  rasterises its boxes with the ground-truth function, so it never has to generate shapes; the BEV
+  model must. Part of the gap is the cost of generating occupancy cell by cell.
+- Its cut-off is the lowest of the grid (0.1), like the prior's, so it sits on the grid edge.
+- Per-horizon intervals and the object-centric minus constant-turn intervals were not recorded
+  from the run output; only the values above were.
+- Latent BEV and a perception front end are not tested, so this answers the question for
+  annotation-level inputs only.
