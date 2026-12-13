@@ -109,7 +109,7 @@ are kept for the sensor-BEV part. Seed 42 everywhere.
 ## Results
 
 `v1.0-trainval` (metadata only), test on the 150 `val` scenes = 4 819 windows; the occupancy cut-off of
-each method is tuned on the last 50 training scenes. One training seed per model unless stated.
+each method is tuned on the last 50 training scenes. The BEV model has one training seed; the object-centric variants have three (see the ablations).
 
 | Method | IoU @ 1s ↑ | IoU @ 2s ↑ | IoU @ 3s ↑ | IoU Avg ↑ | CD avg (m) ↓ |
 |---|:---:|:---:|:---:|:---:|:---:|
@@ -127,23 +127,27 @@ each method is tuned on the last 50 training scenes. One training seed per model
 
 **Why is BEV behind?** Ablations on the same windows ([`results/bev_trainval_findings.md`](results/bev_trainval_findings.md), section 14):
 
-| Object-centric variant | IoU Avg | CD (m) | Gain over BEV (95% interval) |
-|---|:---:|:---:|:---:|
-| full | 0.6913 | 3.639 | +0.0100 [+0.0072, +0.0131] |
-| without neighbour messages | 0.6862 | 3.654 | +0.0050 [+0.0032, +0.0069] |
-| without road map | 0.6920 | 3.636 | +0.0108 [+0.0079, +0.0139] |
-| neither (one agent's own history only) | 0.6894 | 3.664 | +0.0081 [+0.0059, +0.0104] |
+Mean of 3 seeds (42, 43, 44) of each object-centric variant, IoU avg and its standard deviation over seeds; the gain over the BEV model comes with a 95% interval over scenes:
+
+| Object-centric variant | IoU Avg (mean ± std) | Gain over BEV (95% interval) |
+|---|:---:|:---:|
+| full | 0.6912 ± 0.0002 | +0.0099 [+0.0074, +0.0128] |
+| without neighbour messages | 0.6868 ± 0.0007 | +0.0056 [+0.0038, +0.0076] |
+| without road map | 0.6924 ± 0.0003 | +0.0111 [+0.0084, +0.0142] |
+| neither (one agent's own history only) | 0.6893 ± 0.0001 | +0.0080 [+0.0058, +0.0103] |
 
 The BEV forecast is not grown or blurred (predicted / true area ≈ 1.00); it puts the right amount of
 occupancy in the wrong cells more often (recall at 3 s 0.752 against 0.775). Even a model that sees
-nothing but one agent's history beats it, so the advantage is not extra input information. Rendering
+nothing but one agent's history beats it, so the advantage is not extra input information.
+Neighbour messages help (+0.0044 over the same model without them), while the road map does not
+help the object model: without it IoU is slightly higher (+0.0012, more than the seed spread). Rendering
 the t0 agents at their true positions gives IoU 0.8266, so most of the remaining margin is in
 forecasting where agents go.
 
 **Limits.** Ideal annotations (no perception noise, so this says nothing about camera or LiDAR
 pipelines); the two models differ in representation and in training objective at once (agent-frame
 displacement loss vs pixel-space soft-IoU), so the conclusion holds for these two trained systems;
-one seed (a seed study of the object-centric variants is in `scripts/object_seeds.py`); two cities;
+the BEV model was trained once, so its own seed-to-seed spread is unmeasured (the object-centric variants vary by at most 0.0007 IoU over 3 seeds); two cities;
 open loop only. The sensor-BEV planner of Part 1 does not beat constant velocity. The full log,
 including negative results, is in [`results/experiments.md`](results/experiments.md) and
 [`results/bev_trainval_findings.md`](results/bev_trainval_findings.md).

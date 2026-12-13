@@ -317,8 +317,8 @@ So BEV puts the right amount of occupancy in the wrong cells more often; it is n
   (which sees the whole scene and the map): +0.0081 avg, +0.0113 at 1 s, +0.0103 at 2 s; at 3 s the
   gain (+0.0025) is within noise. The advantage is therefore not extra input information.
 - Neighbour messages help (full 0.6913 against no-neighbours 0.6862). The road map does not help
-  the object model: no-map is level with full (0.6920 against 0.6913, a difference this small is
-  within what one seed can move).
+  the object model (no-map 0.6920 against full 0.6913); the seed study below settles that this
+  small difference is real.
 
 What this settles and what it does not:
 
@@ -329,8 +329,29 @@ What this settles and what it does not:
   a BEV trained with another objective is not tested.
 - One seed per model, ideal annotations, no perception noise.
 
-Seeds: the differences between variants above (for instance no-map against full, 0.0007) are
-smaller than what one seed can move. `scripts/object_seeds.py` repeats the four object variants
-with seeds 42, 43, 44 and prints the seed-to-seed standard deviation, the noise floor of these
-comparisons. The BEV model is trained once (hours per seed); the notebook reads `SEED` from the
-environment to repeat it. **Not run on trainval yet.**
+### Seed study (`scripts/object_seeds.py`)
+
+Each object variant trained with seeds 42, 43, 44 (Kaggle, 2 h 7 min); same `val` windows, road map
+on. IoU avg per seed, mean and standard deviation over seeds, gain over the BEV model (min..max over
+seeds), and the scene bootstrap of the seed average against BEV (95% interval):
+
+| Variant | s42 | s43 | s44 | mean | std | Gain over BEV (min..max) | Bootstrap, avg |
+|---|---|---|---|---|---|---|---|
+| full | 0.6913 | 0.6913 | 0.6910 | 0.6912 | 0.0002 | +0.0100 (+0.0099..+0.0102) | +0.0099 [+0.0074, +0.0128] |
+| no-neighbours | 0.6862 | 0.6867 | 0.6875 | 0.6868 | 0.0007 | +0.0056 (+0.0050..+0.0063) | +0.0056 [+0.0038, +0.0076] |
+| no-map | 0.6920 | 0.6927 | 0.6925 | 0.6924 | 0.0003 | +0.0112 (+0.0109..+0.0115) | +0.0111 [+0.0084, +0.0142] |
+| neither | 0.6894 | 0.6892 | 0.6892 | 0.6893 | 0.0001 | +0.0081 (+0.0080..+0.0082) | +0.0080 [+0.0058, +0.0103] |
+
+(BEV 0.6812, constant turn 0.6753.) By horizon, the gain over BEV is significant at 1 s and 2 s for
+all four variants; at 3 s it is significant for full (+0.0065 [+0.0028, +0.0106]) and no-map
+(+0.0081 [+0.0042, +0.0127]) and within noise for no-neighbours (+0.0010) and neither (+0.0025).
+
+- **The variants are not noise.** The spread over seeds (0.0001 to 0.0007) is an order of magnitude
+  below the gaps between variants and BEV (+0.0056 to +0.0112), so the object-centric advantage
+  and the ordering of the variants hold.
+- **Neighbour messages help** (full 0.6912 against no-neighbours 0.6868, a gap six times the largest
+  std) and mostly at 3 s, where only the variants with messages (and no-map, which has them) beat BEV.
+- **The road map slightly hurts the object model:** no-map is above full (+0.0012) and neither is
+  above no-neighbours (+0.0025), both larger than the seed spread. The BEV model uses the map.
+- **Not measured:** the BEV model's own seed-to-seed spread (one training run, hours per seed). The
+  +0.0100 therefore carries the scene uncertainty of its interval, but not BEV's training noise.
