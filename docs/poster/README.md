@@ -12,7 +12,7 @@ python docs/poster/build_poster.py
 - `build_poster.py` draws the page at 290 dpi and saves it as a PDF. All numbers come from the README and `results/`.
 - `logos/` holds the official UCU and Applied Sciences Faculty logos with their sources (see `logos/README.md`).
 - `qr_repo.png` is the QR code for the repository, made by `make_qr.swift` (macOS, `swift docs/poster/make_qr.swift <url> qr_repo.png`).
-- One dashed box on the poster is still empty: a prediction example (what was, what happened, map, list) taken from a trained model.
+- `examples/` holds the prediction pictures drawn by `scripts/render_examples.py` from the trained checkpoints (see below). The poster uses the "object wins" and "BEV wins" scenes; `about_equal` is kept for the slides.
 
 ## Prediction pictures (for the empty box)
 
@@ -33,4 +33,4 @@ nuScenes trainval data and both checkpoints, so it runs on Kaggle, where they ar
 2. It looks at 300 evenly spaced test windows and picks three without cherry-picking: where the
    object model wins most, where the two are equal, where BEV wins most. Each folder has
    `1_past`, `2_truth`, `3_bev`, `4_list` and `strip.png`; `summary.txt` has the scenes and IoU.
-3. Download the `examples` folder and put it in `docs/poster/examples/`.
+3. Download the `examples` folder and put it in `docs/poster/examples/` (done; `summary.txt` has the scenes and IoU).

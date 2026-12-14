@@ -165,23 +165,23 @@ def build():
     # --- hero: the same street, two ways
     hy = y + 18
     put(s, M, hy, 334, "Карта зверху", size=30, font=SERIF)
-    put(s, R - 334, hy, 334, "Список учасників", size=30, font=SERIF)
-    scene(s, M, hy + 44, "grid", cell=12, gap=2)
-    scene(s, R - 334, hy + 44, "agents", cell=12, gap=2)
-    cy = hy + 44 + 194 + 4
+    put(s, R - 288, hy, 288, "Список учасників", size=30, font=SERIF)
+    scene(s, M, hy + 44, "grid", cell=10, gap=2)
+    scene(s, R - 288, hy + 44, "agents", cell=10, gap=2)
+    cy = hy + 44 + 166 + 4
     put(s, M, cy, 334, "Клітинка зайнята або вільна", size=20, color=TEXT2)
-    put(s, R - 334, cy, 334, "Кожен має свій запис", size=20, color=TEXT2)
+    put(s, R - 288, cy, 288, "Кожен має свій запис", size=20, color=TEXT2)
     s.rect(W // 2 - 50, hy + 4, 100, 36, fill=TEXT, radius=18)
     s.text(W // 2 - 50, hy + 4, 100, 36, "проти", size=22, bold=True, color=CREAM, align="c", anchor="m")
-    put(s, 384, hy + 54, 432, "Наскільки прогноз збігся з реальністю", size=20, color=MUTED, align="c")
+    put(s, 384, hy + 42, 432, "Наскільки прогноз збігся з реальністю", size=20, color=MUTED, align="c")
     put(
-        s, 384, hy + 82, 432,
+        s, 384, hy + 68, 432,
         [{"runs": [("69,1 %", {"color": MAROON}), (" проти ", {"color": MUTED, "size": 24}),
                    ("68,1 %", {"color": SLATE})]}],
         size=40, font=SERIF, align="c",
     )
-    put(s, 384, hy + 142, 432, "список учасників проти карти зверху", size=20, color=TEXT2, align="c")
-    put(s, 384, hy + 178, 432, "Різниця мала, але стабільна", size=22, bold=True, align="c")
+    put(s, 384, hy + 124, 432, "список учасників проти карти зверху", size=20, color=TEXT2, align="c")
+    put(s, 384, hy + 152, 432, "Різниця мала, але стабільна", size=22, bold=True, align="c")
     body = cy + 26 + 10
 
     # ============================================================== column 1: abstract, data
@@ -204,19 +204,27 @@ def build():
     y = heading(s, C1, y + 12, "Дані")
     y = put(
         s, C1, y, CW,
-        "850 записаних поїздок авто в Бостоні й Сінгапурі (nuScenes). Навчали на 700, перевіряли на 150 "
-        "нових, як на іспиті. Ще 50 навчальних слугували пробним іспитом.",
+        "850 записаних поїздок авто в Бостоні й Сінгапурі (nuScenes). 700 для навчання, 150 нових для "
+        "іспиту, ще 50 для пробного.",
         size=22,
     )
-    y += 10
-    s.rect(C1, y, CW, 110, fill="0F1118", radius=12)
-    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 110)
-    s.ops[-1]["fy"] = 0.62
-    y += 110 + 8
+    y = heading(s, C1, y + 12, "Наш внесок")
     y = put(
         s, C1, y, CW,
-        "Згори, метри. Пунктир: що було. Жовта: що сталося. Зелена: простий прогноз.",
-        size=18, color=MUTED,
+        [
+            {"runs": [("Наше: ", {"bold": True}),
+                      ("обидві нейромережі, навчання, порівняння.", {})]},
+            {"runs": [("Готове: ", {"bold": True}),
+                      ("дані [1], ідеї U-Net [2] і «обміну повідомленнями» [3].", {})]},
+        ],
+        size=22, gap=8,
+    )
+    y = put(
+        s, C1, y + 6, CW,
+        [{"runs": [("Чому так: ", {"bold": True}),
+                   ("карту зверху часто беруть в автономному водінні [5]. "
+                    "Підказка дає старт, нейромережа лише виправляє.", {})]}],
+        size=20,
     )
     left_bottom = y
 
@@ -253,27 +261,29 @@ def build():
     y += 224
     box(C2, y, CW, 56, "Прогноз на 3 секунди порівнюємо з тим, що було насправді", fill=RAISED)
     y += 56 + 10
-    y = heading(s, C2, y, "Наш внесок")
+    y = heading(s, C2, y + 12, "Приклади прогнозів")
+    cw_, ch_, g_ = 85, 98, 6
+    for j, lab in enumerate(["було", "сталося", "карта", "список"]):
+        s.text(C2 + j * (cw_ + g_), y, cw_, 20, lab, size=17, bold=True, color=TEXT2, align="c")
+    y += 22
+    rows = [
+        ("object_wins", "Список виграв: 31 % проти 6 %"),
+        ("bev_wins", "Карта виграла: 27 % проти 6 %"),
+    ]
+    for folder, cap in rows:
+        s.text(C2, y, CW, 20, cap, size=17, color=MUTED)
+        y += 21
+        for j, nm in enumerate(["1_past", "2_truth", "3_bev", "4_list"]):
+            s.image(HERE / "examples" / folder / f"{nm}.png", C2 + j * (cw_ + g_), y, cw_, ch_)
+            s.ops[-1]["fy"] = 0.4
+        y += ch_ + 6
     y = put(
         s, C2, y, CW,
-        [
-            {"runs": [("Наше: ", {"bold": True}),
-                      ("обидві нейромережі, навчання, порівняння.", {})]},
-            {"runs": [("Готове: ", {"bold": True}),
-                      ("дані [1], ідеї U-Net [2] і «обміну повідомленнями» [3].", {})]},
-        ],
-        size=22, gap=8,
+        "Темно-оранжевий: влучили. Світлий: зайве. Сірий: пропустили. З 281 сцени: найкраща "
+        "й найгірша для списку. У більшості різниця мала.",
+        size=17, color=MUTED,
     )
-    y = put(
-        s, C2, y + 6, CW,
-        [{"runs": [("Чому так: ", {"bold": True}),
-                   ("карту зверху часто беруть в автономному водінні [5], список записує кожного окремо. "
-                    "Підказка дає старт: нейромережа лише виправляє.", {})]}],
-        size=20,
-    )
-    y += 14
-    ph_h = max(92, left_bottom - y)
-    ph(s, C2, y, CW, ph_h, "Вставити: приклад прогнозу", "що було, що сталося, карта, список")
+    ph_h = 0
     center_bottom = y + ph_h
 
     # ============================================================== column 3: results
