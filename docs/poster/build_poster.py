@@ -132,54 +132,57 @@ def ph(s, x, y, w, h, label, hint="", size=20):
 def build():
     s = Slide()
 
-    # --- top strip: official logos go here, on a plain background (brandbook rule)
-    ph(s, M, 10, 300, 44, "Вставити: логотип УКУ", size=18)
-    ph(s, R - 300, 10, 300, 44, "Вставити: логотип факультету", size=18)
-    put(s, 360, 20, 480, "Курс «Штучний інтелект» · 2026", size=20, color=MUTED, align="c")
+    # --- top strip: official logos on a plain background (brandbook: UCU left, faculty right)
+    s.image(HERE / "logos" / "ucu-logo.png", M, 8, 178, 70)
+    s.image(HERE / "logos" / "faculty-logo.png", R - 82, 8, 82, 70)
+    put(s, 300, 30, 600, "Курс «Штучний інтелект» · семестровий проєкт · 2026", size=20, color=MUTED, align="c")
 
     # --- title band (the rectangle is inserted afterwards, once its height is known)
+    top = 86
     n0 = len(s.ops)
     for i in range(3):
-        s.rect(M + i * 36, 86, 26, 5, fill=AMBER)
-    y = put(s, M, 102, R - M, "Що буде на дорозі за 3 секунди?", size=72, font=SERIF, color=CREAM)
+        s.rect(M + i * 36, top + 24, 26, 5, fill=AMBER)
+    y = put(s, M, top + 40, R - M, "Що буде на дорозі за 3 секунди?", size=72, font=SERIF, color=CREAM)
     y = put(
         s, M, y + 8, R - M,
-        "World model для автономного водіння: що точніше, карта зверху чи список учасників руху?",
-        size=26, color=CREAM,
+        "Як навчити комп'ютер передбачати, куди поїдуть машини й підуть люди",
+        size=28, color=CREAM,
     )
     y = put(s, M, y + 8, R - M, "SkyNet: Which Scene Representation Is Best for a Driving World Model?", size=20,
             color=CREAM_DIM)
-    band_bottom = y + 22
-    s.ops.insert(n0, dict(k="rect", x=0, y=62, w=W, h=band_bottom - 62, fill=MAROON, line=None, lw=1, r=0, dash=False))
+    band_bottom = y + 20
+    s.ops.insert(n0, dict(k="rect", x=0, y=top, w=W, h=band_bottom - top, fill=MAROON, line=None, lw=1, r=0,
+                          dash=False))
 
     # --- authors
-    y = put(s, M, band_bottom + 14, R - M, "Владислав Васильченко · Олег Гомбош · Юрій Бобас", size=32, bold=True)
+    y = put(s, M, band_bottom + 12, R - M, "Владислав Васильченко · Олег Гомбош · Юрій Бобас", size=32, bold=True)
     y = put(
-        s, M, y + 6, R - M,
-        [
-            {
-                "runs": [
-                    ("Український католицький університет · Факультет прикладних наук · Ментор: ", {}),
-                    ("[вписати, якщо є]", {"color": AMBER_TEXT, "bold": True}),
-                ]
-            }
-        ],
+        s, M, y + 4, R - M,
+        "Український католицький університет · Факультет прикладних наук · Ментор: Марта Сумик",
         size=20, color=MUTED,
     )
 
     # --- hero: the same street, two ways
-    hy = y + 22
-    put(s, M, hy, 334, "Карта зверху (BEV)", size=30, font=SERIF)
+    hy = y + 18
+    put(s, M, hy, 334, "Карта зверху", size=30, font=SERIF)
     put(s, R - 334, hy, 334, "Список учасників", size=30, font=SERIF)
-    scene(s, M, hy + 46, "grid", cell=12, gap=2)
-    scene(s, R - 334, hy + 46, "agents", cell=12, gap=2)
-    s.rect(W // 2 - 56, hy + 6, 112, 38, fill=TEXT, radius=19)
-    s.text(W // 2 - 56, hy + 6, 112, 38, "проти", size=22, bold=True, color=CREAM, align="c", anchor="m")
-    put(s, 384, hy + 58, 432, "Спойлер", size=20, color=MUTED, align="c")
-    put(s, 384, hy + 82, 432, "+0,010", size=104, font=SERIF, color=MAROON, align="c")
-    put(s, 384, hy + 200, 432, "IoU на користь списку, 95% інтервал від +0,007 до +0,013", size=20, color=TEXT2,
-        align="c")
-    body = hy + 46 + 194 + 34
+    scene(s, M, hy + 44, "grid", cell=12, gap=2)
+    scene(s, R - 334, hy + 44, "agents", cell=12, gap=2)
+    cy = hy + 44 + 194 + 6
+    put(s, M, cy, 334, "Кожна клітинка або зайнята, або вільна", size=20, color=TEXT2)
+    put(s, R - 334, cy, 334, "У кожного свій запис: де він, куди їде, хто поруч", size=20, color=TEXT2)
+    s.rect(W // 2 - 50, hy + 4, 100, 36, fill=TEXT, radius=18)
+    s.text(W // 2 - 50, hy + 4, 100, 36, "проти", size=22, bold=True, color=CREAM, align="c", anchor="m")
+    put(s, 384, hy + 54, 432, "Наскільки прогноз збігся з реальністю", size=20, color=MUTED, align="c")
+    put(
+        s, 384, hy + 82, 432,
+        [{"runs": [("69,1 %", {"color": MAROON}), (" проти ", {"color": MUTED, "size": 24}),
+                   ("68,1 %", {"color": SLATE})]}],
+        size=40, font=SERIF, align="c",
+    )
+    put(s, 384, hy + 142, 432, "список учасників проти карти зверху", size=20, color=TEXT2, align="c")
+    put(s, 384, hy + 178, 432, "Різниця мала, але стабільна", size=22, bold=True, align="c")
+    body = cy + 44 + 10
 
     # ============================================================== column 1: abstract, data
     y = heading(s, C1, body, "Анотація")
@@ -187,33 +190,32 @@ def build():
         s, C1, y, CW,
         [
             {"runs": [("Задача. ", {"bold": True}),
-                      ("Передбачити, де через 1, 2 і 3 секунди будуть інші машини й люди. Вхід: 3 кадри сцени, "
-                       "вихід: зайняті клітинки на 6 моментів.", {})]},
-            {"runs": [("Мета. ", {"bold": True}),
-                      ("Порівняти карту зверху й список учасників за однакових даних і метрик.", {})]},
+                      ("Автономне авто має знати, де за 1, 2 і 3 секунди будуть інші машини й люди. "
+                       "Нейромережа (програма, що вчиться на прикладах) бачить 3 останні знімки дороги й малює, що буде далі.", {})]},
+            {"runs": [("Питання. ", {"bold": True}),
+                      ("Як показати дорогу комп'ютеру: картою зверху чи списком учасників? Порівняли "
+                       "чесно, на однакових даних.", {})]},
             {"runs": [("Результат. ", {"bold": True}),
-                      ("Список точніший за BEV на 0,010 IoU, за просту фізику на 0,016.", {})]},
+                      ("Список трохи точніший: 69,1 % проти 68,1 %.", {})]},
         ],
         size=22, gap=8,
     )
     y = heading(s, C1, y + 12, "Дані")
     y = put(
         s, C1, y, CW,
-        [
-            "nuScenes: 850 сцен, Бостон і Сінгапур. Навчання 700, перевірка 150 (4 819 вікон).",
-            "Вікно: 3 кадри минулого, 6 майбутнього, 2 Гц.",
-        ],
-        size=22, gap=8,
+        "850 записаних поїздок авто в Бостоні й Сінгапурі (nuScenes). Навчали на 700, перевіряли на 150 "
+        "нових, як на іспиті.",
+        size=22,
     )
     y += 10
-    s.rect(C1, y, CW, 224, fill="0F1118", radius=12)
-    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 224)
+    s.rect(C1, y, CW, 154, fill="0F1118", radius=12)
+    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 154)
     s.ops[-1]["fy"] = 0.62
-    y += 224 + 8
+    y += 154 + 8
     y = put(
         s, C1, y, CW,
-        "scene-0061, nuScenes mini, метри. Пунктир: минуле. Жовта лінія: правда. Зелений пунктир: прогноз "
-        "«з тією ж швидкістю».",
+        "Сцена згори, метри. Пунктир: що було. Жовта лінія: що сталося. Зелений пунктир: простий "
+        "прогноз.",
         size=18, color=MUTED,
     )
     left_bottom = y
@@ -232,91 +234,83 @@ def build():
 
     lw_ = (CW - 14) // 2
     xl, xr = C2, C2 + CW - lw_
-    box(C2, y, CW, 62, "Вхід: 3 минулі кадри + прогноз за простою фізикою")
+    box(C2, y, CW, 62, "3 останні знімки + підказка за простим правилом «їде як їхав»")
     arrow(xl + lw_ // 2, y + 62, y + 84)
     arrow(xr + lw_ // 2, y + 62, y + 84)
     y += 86
     s.rect(xl, y, lw_, 34, fill=SLATE, radius=8)
-    s.text(xl, y, lw_, 34, "BEV", size=20, bold=True, color=CREAM, align="c", anchor="m")
+    s.text(xl, y, lw_, 34, "Карта зверху", size=20, bold=True, color=CREAM, align="c", anchor="m")
     s.rect(xr, y, lw_, 34, fill=AMBER, radius=8)
-    s.text(xr, y, lw_, 34, "Об'єктна", size=20, bold=True, color=TEXT, align="c", anchor="m")
-    box(xl, y + 42, lw_, 80, "Растр 200 × 200 (0,5 м)")
-    box(xr, y + 42, lw_, 80, "Запис на агента, 16 сусідів, дорога")
-    arrow(xl + lw_ // 2, y + 122, y + 142, SLATE)
-    arrow(xr + lw_ // 2, y + 122, y + 142, AMBER_TEXT)
-    box(xl, y + 144, lw_, 56, "U-Net: поправка")
-    box(xr, y + 144, lw_, 56, "Поправка до позицій")
-    arrow(xl + lw_ // 2, y + 200, y + 222, SLATE)
-    arrow(xr + lw_ // 2, y + 200, y + 222, AMBER_TEXT)
-    y += 224
-    box(C2, y, CW, 70, "6 карт зайнятості. Однакові метрики: IoU, Chamfer, ADE/FDE", fill=RAISED)
-    y += 70 + 14
+    s.text(xr, y, lw_, 34, "Список", size=20, bold=True, color=TEXT, align="c", anchor="m")
+    box(xl, y + 42, lw_, 76, "Сітка 200 × 200 клітинок по півметра")
+    box(xr, y + 42, lw_, 76, "Запис про кожного, 16 сусідів, дорога")
+    arrow(xl + lw_ // 2, y + 118, y + 138, SLATE)
+    arrow(xr + lw_ // 2, y + 118, y + 138, AMBER_TEXT)
+    box(xl, y + 140, lw_, 76, "Нейромережа виправляє підказку")
+    box(xr, y + 140, lw_, 76, "Нейромережа виправляє положення")
+    arrow(xl + lw_ // 2, y + 216, y + 238, SLATE)
+    arrow(xr + lw_ // 2, y + 216, y + 238, AMBER_TEXT)
+    y += 240
+    box(C2, y, CW, 62, "Прогноз на 3 секунди порівнюємо з тим, що було насправді", fill=RAISED)
+    y += 62 + 14
     y = heading(s, C2, y, "Наш внесок")
     y = put(
         s, C2, y, CW,
         [
             {"runs": [("Наше: ", {"bold": True}),
-                      ("обидві моделі й навчання, фізичні baseline, метрики, bootstrap за сценами, абляції.", {})]},
+                      ("обидві нейромережі, їх навчання, чесне порівняння, перевірки.", {})]},
             {"runs": [("Готове: ", {"bold": True}),
-                      ("дані nuScenes [1], ідея U-Net [2], ідея передачі повідомлень [3].", {})]},
+                      ("дані nuScenes [1] та ідеї U-Net [2] і «обміну повідомленнями» [3].", {})]},
         ],
         size=22, gap=8,
     )
-    y += 16
-    ph_h = max(130, left_bottom - y)
-    ph(s, C2, y, CW, ph_h, "Вставити: приклад прогнозу", "минуле, правда, BEV, об'єктна на одній сцені")
+    y += 14
+    ph_h = max(110, left_bottom - y)
+    ph(s, C2, y, CW, ph_h, "Вставити: приклад прогнозу", "що було, що сталося, карта, список")
     center_bottom = y + ph_h
 
     # ============================================================== column 3: results
     y = heading(s, C3, body, "Результати")
-    y = put(s, C3, y, CW, "150 сцен перевірки, IoU: вище краще.", size=18, color=MUTED)
+    y = put(s, C3, y, CW,
+            "Збіг прогнозу з реальністю, %. Більше краще, 100 % це ідеал. Перевірка на 150 нових сценах.",
+            size=18, color=MUTED)
     y += 6
-    cols = [("Метод", 0, "l"), ("1 с", 178, "r"), ("2 с", 238, "r"), ("3 с", 298, "r"), ("сер.", CW, "r")]
+    cols = [("Спосіб", 0, "l"), ("1 с", 188, "r"), ("2 с", 240, "r"), ("3 с", 292, "r"), ("разом", CW, "r")]
     for name, xe, al in cols:
         if al == "l":
-            s.text(C3, y, 120, 26, name, size=18, color=MUTED)
+            s.text(C3, y, 150, 26, name, size=18, color=MUTED)
         else:
-            s.text(C3 + xe - 60, y, 60, 26, name, size=18, color=MUTED, align="r")
+            s.text(C3 + xe - 54, y, 54, 26, name, size=18, color=MUTED, align="r")
     y += 28
     s.line(C3, y, C3 + CW, y, color=TEXT, lw=1.5)
     rows = [
-        ("Нерухомо", ".595", ".512", ".460", ".522", False),
-        ("Швидкість", ".806", ".644", ".529", ".660", False),
-        ("По дузі", ".815", ".662", ".549", ".675", False),
-        ("BEV", ".812", ".669", ".563", ".681", False),
-        ("Об'єктна", ".823", ".682", ".569", ".691", True),
+        ("Стоїть", "59,5", "51,2", "46,0", "52,2", False),
+        ("Їде як їхав", "80,6", "64,4", "52,9", "66,0", False),
+        ("Їде по дузі", "81,5", "66,2", "54,9", "67,5", False),
+        ("Карта зверху", "81,2", "66,9", "56,3", "68,1", False),
+        ("Список", "82,3", "68,2", "56,9", "69,1", True),
     ]
     for name, a, b, c, d, hot in rows:
         if hot:
             s.rect(C3 - 6, y + 2, CW + 12, 34, fill=AMBER_SOFT, radius=8)
-        s.text(C3, y + 2, 120, 34, name, size=20, bold=hot, anchor="m")
+        s.text(C3, y + 2, 140, 34, name, size=19, bold=hot, anchor="m")
         for (_, xe, _), v in zip(cols[1:], (a, b, c, d)):
-            s.text(C3 + xe - 60, y + 2, 60, 34, "0," + v[1:], size=20, bold=hot, align="r", anchor="m")
+            s.text(C3 + xe - 54, y + 2, 54, 34, v, size=19, bold=hot, align="r", anchor="m")
         y += 38
         s.line(C3, y, C3 + CW, y, color=HAIR)
     y = put(s, C3, y + 6, CW,
-            "Нерухомо = persistence, Швидкість = constant velocity, По дузі = constant turn.",
+            "Перші три рядки це прості правила без навчання. Нейромережі мають їх перевершити.",
             size=18, color=MUTED)
-    y = heading(s, C3, y + 12, "Абляції")
-    ab = [("Без сусідів", 0.0056, GREY), ("Лише історія", 0.0080, GREY), ("Повна", 0.0099, AMBER),
-          ("Без карти", 0.0111, GREY)]
-    bx0, scale_ = C3 + 150, 8200
-    top = y
-    for name, val, col in ab:
-        s.text(C3, y, 146, 32, name, size=20, bold=col == AMBER, anchor="m")
-        s.rect(bx0, y + 5, val * scale_, 22, fill=col, radius=3)
-        s.text(bx0 + val * scale_ + 8, y, 80, 32, "+" + f"{val:.4f}".replace(".", ","), size=18, anchor="m")
-        y += 34
-    s.line(bx0, top, bx0, y, color=TEXT, lw=1)
-    y = put(s, C3, y + 2, CW, "Виграш IoU над BEV, середнє за 3 зерна.", size=18, color=MUTED)
     y = heading(s, C3, y + 12, "Висновок")
     y = put(
         s, C3, y, CW,
         [
-            "Список учасників трохи точніший за карту зверху.",
-            {"runs": [("Помилка BEV: ", {"bold": True}), ("площа правильна (≈1,00), клітинки не ті.", {})]},
+            "Список трохи точніший за карту, приблизно на 1 пункт. Різниця стабільна: так вийшло на 150 "
+            "сценах і в трьох повторах навчання списку.",
+            "Сусіди важливі: без них перевага вдвічі менша. Карта дороги не допомагає.",
             {"runs": [("Межі: ", {"bold": True}),
-                      ("ідеальні анотації, два міста, відкрита петля. Це не доказ безпеки.", {})]},
+                      ("дані ідеальні (людина вже розмітила, хто де), два міста, карту навчали один раз, "
+                       "перевірка на записах, а не на дорозі. Це не доказ безпеки.", {})]},
         ],
         size=22, gap=8,
     )
@@ -324,7 +318,7 @@ def build():
 
     # ============================================================== footer
     print(f"column bottoms: left {left_bottom:.0f}, centre {center_bottom:.0f}, right {right_bottom:.0f}")
-    fy = max(left_bottom, center_bottom, right_bottom) + 18
+    fy = max(left_bottom, center_bottom, right_bottom) + 14
     s.line(M, fy, R, fy, color=HAIR, lw=2)
     y = put(s, M, fy + 12, 975, "Джерела", size=22, bold=True)
     y = put(
@@ -391,7 +385,9 @@ def render(s):
             else:
                 d.line(pts, fill=col, width=w)
         elif k == "img":
-            im = Image.open(op["path"]).convert("RGB")
+            im = Image.open(op["path"]).convert("RGBA")
+            flat = Image.new("RGBA", im.size, "#" + BG)
+            im = Image.alpha_composite(flat, im).convert("RGB")
             iw, ih = im.size
             bw, bh = round(op["w"] * S), round(op["h"] * S)
             sc = max(bw / iw, bh / ih)
