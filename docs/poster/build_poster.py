@@ -352,7 +352,7 @@ def build():
     )
     y = put(
         s, M, y + 6, 975,
-        "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle. Про AI-інструменти див. README, розділ AI usage.",
+        "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle.",
         size=18, color=MUTED,
     )
     qr = 112
