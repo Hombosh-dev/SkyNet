@@ -1,0 +1,448 @@
+"""Build the final poster: docs/poster/poster.pdf (A2, portrait, 420 x 594 mm).
+
+Run from the repository root:
+
+    python docs/poster/build_poster.py                  # writes poster.pdf
+    python docs/poster/build_poster.py --png poster.png # also keeps a PNG of the page
+
+Needs ``Pillow`` only. The poster is drawn at 290 dpi with the system fonts Arial and Georgia and saved
+as a PDF page of exactly 420 x 594 mm. Every number comes from ``README.md`` and
+``results/bev_trainval_findings.md`` (trainval run on Kaggle, seed study with seeds 42, 43, 44).
+Dashed boxes labelled "Вставити" are what the team still has to add (official logos, a prediction
+example, the mentor). ``qr_repo.png`` is made by ``make_qr.swift``.
+
+Layout is on a 1200 x 1697 unit canvas, one unit is about one printed point (0.35 mm).
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from PIL import Image, ImageDraw, ImageFont
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "slides"))
+from build_final_deck import (  # noqa: E402
+    AMBER,
+    AMBER_SOFT,
+    AMBER_TEXT,
+    BG,
+    CARD,
+    FONT_FILES,
+    GREY,
+    HAIR,
+    MUTED,
+    RAISED,
+    SANS,
+    SCENE,
+    SERIF,
+    SLATE,
+    TEXT,
+    TEXT2,
+    Slide,
+    scene,
+)
+
+FIGURES = HERE.parent / "slides" / "figures"
+OUT = HERE / "poster.pdf"
+
+W, H = 1200, 1697
+SCALE = 4
+DPI = W * SCALE * 25.4 / 420  # 420 mm wide
+
+MAROON = "7A1F24"  # UCU brand red (CMYK 0 100 100 50), approximated for screen
+MAROON_DEEP = "5F171B"
+CREAM = "F7F1E6"
+CREAM_DIM = "D9CDBA"
+LINE = 1.15
+
+M, R = 40, 1160  # page margins
+CW = 358  # column width
+C1, C2, C3 = M, M + CW + 21, M + 2 * (CW + 21)  # three columns
+
+
+# ----------------------------------------------------------------------------- text measuring
+
+_fonts = {}
+
+
+def _font(name, bold, size):
+    key = (name, bold, size)
+    if key not in _fonts:
+        _fonts[key] = ImageFont.truetype(FONT_FILES[(name, bold)], round(size * SCALE))
+    return _fonts[key]
+
+
+def _wrap(par, width):
+    words = []
+    for text, style in par["runs"]:
+        f = _font(style.get("font", par["font"]), style.get("bold", par["bold"]), par["size"])
+        col = style.get("color", par["color"])
+        for part in text.split(" "):
+            words.append((part, f, col))
+    lines, cur, cur_w = [], [], 0
+    for word, f, col in words:
+        ww = f.getlength(word)
+        sp = f.getlength(" ")
+        if cur and cur_w + sp + ww > width * SCALE:
+            lines.append((cur, cur_w))
+            cur, cur_w = [], 0
+        cur_w += (sp if cur else 0) + ww
+        cur.append((word, f, col))
+    lines.append((cur, cur_w))
+    return lines
+
+
+def block_height(op):
+    total = 0
+    for i, p in enumerate(op["paras"]):
+        total += len(_wrap(p, op["w"])) * p["size"] * LINE
+        if i < len(op["paras"]) - 1:
+            total += p["gap"]
+    return total
+
+
+def put(s, x, y, w, paras, **kw):
+    """Add a text block whose height is measured, and return the y just below it."""
+    s.text(x, y, w, 10, paras, **kw)
+    op = s.ops[-1]
+    op["h"] = block_height(op)
+    return y + op["h"]
+
+
+def heading(s, x, y, label, color=TEXT):
+    s.rect(x, y + 4, 7, 34, fill=AMBER)
+    return put(s, x + 20, y, CW - 20, label, size=34, font=SERIF, color=color) + 10
+
+
+# ----------------------------------------------------------------------------- the poster
+
+
+def ph(s, x, y, w, h, label, hint="", size=20):
+    """Dashed box for something the team still has to insert."""
+    s.rect(x, y, w, h, fill=None, line=AMBER_TEXT, lw=2, radius=8, dash=True)
+    paras = [{"text": label, "bold": True, "color": AMBER_TEXT, "size": size}]
+    if hint:
+        paras.append({"text": hint, "color": MUTED, "size": 18})
+    s.text(x + 12, y + 6, w - 24, h - 12, paras, align="c", anchor="m")
+
+
+def build():
+    s = Slide()
+
+    # --- top strip: official logos go here, on a plain background (brandbook rule)
+    ph(s, M, 10, 300, 44, "Вставити: логотип УКУ", size=18)
+    ph(s, R - 300, 10, 300, 44, "Вставити: логотип факультету", size=18)
+    put(s, 360, 20, 480, "Курс «Штучний інтелект» · 2026", size=20, color=MUTED, align="c")
+
+    # --- title band (the rectangle is inserted afterwards, once its height is known)
+    n0 = len(s.ops)
+    for i in range(3):
+        s.rect(M + i * 36, 86, 26, 5, fill=AMBER)
+    y = put(s, M, 102, R - M, "Що буде на дорозі за 3 секунди?", size=72, font=SERIF, color=CREAM)
+    y = put(
+        s, M, y + 8, R - M,
+        "World model для автономного водіння: що точніше, карта зверху чи список учасників руху?",
+        size=26, color=CREAM,
+    )
+    y = put(s, M, y + 8, R - M, "SkyNet: Which Scene Representation Is Best for a Driving World Model?", size=20,
+            color=CREAM_DIM)
+    band_bottom = y + 22
+    s.ops.insert(n0, dict(k="rect", x=0, y=62, w=W, h=band_bottom - 62, fill=MAROON, line=None, lw=1, r=0, dash=False))
+
+    # --- authors
+    y = put(s, M, band_bottom + 14, R - M, "Владислав Васильченко · Олег Гомбош · Юрій Бобас", size=32, bold=True)
+    y = put(
+        s, M, y + 6, R - M,
+        [
+            {
+                "runs": [
+                    ("Український католицький університет · Факультет прикладних наук · Ментор: ", {}),
+                    ("[вписати, якщо є]", {"color": AMBER_TEXT, "bold": True}),
+                ]
+            }
+        ],
+        size=20, color=MUTED,
+    )
+
+    # --- hero: the same street, two ways
+    hy = y + 22
+    put(s, M, hy, 334, "Карта зверху (BEV)", size=30, font=SERIF)
+    put(s, R - 334, hy, 334, "Список учасників", size=30, font=SERIF)
+    scene(s, M, hy + 46, "grid", cell=12, gap=2)
+    scene(s, R - 334, hy + 46, "agents", cell=12, gap=2)
+    s.rect(W // 2 - 56, hy + 6, 112, 38, fill=TEXT, radius=19)
+    s.text(W // 2 - 56, hy + 6, 112, 38, "проти", size=22, bold=True, color=CREAM, align="c", anchor="m")
+    put(s, 384, hy + 58, 432, "Спойлер", size=20, color=MUTED, align="c")
+    put(s, 384, hy + 82, 432, "+0,010", size=104, font=SERIF, color=MAROON, align="c")
+    put(s, 384, hy + 200, 432, "IoU на користь списку, 95% інтервал від +0,007 до +0,013", size=20, color=TEXT2,
+        align="c")
+    body = hy + 46 + 194 + 34
+
+    # ============================================================== column 1: abstract, data
+    y = heading(s, C1, body, "Анотація")
+    y = put(
+        s, C1, y, CW,
+        [
+            {"runs": [("Задача. ", {"bold": True}),
+                      ("Передбачити, де через 1, 2 і 3 секунди будуть інші машини й люди. Вхід: 3 кадри сцени, "
+                       "вихід: зайняті клітинки на 6 моментів.", {})]},
+            {"runs": [("Мета. ", {"bold": True}),
+                      ("Порівняти карту зверху й список учасників за однакових даних і метрик.", {})]},
+            {"runs": [("Результат. ", {"bold": True}),
+                      ("Список точніший за BEV на 0,010 IoU, за просту фізику на 0,016.", {})]},
+        ],
+        size=22, gap=8,
+    )
+    y = heading(s, C1, y + 12, "Дані")
+    y = put(
+        s, C1, y, CW,
+        [
+            "nuScenes: 850 сцен, Бостон і Сінгапур. Навчання 700, перевірка 150 (4 819 вікон).",
+            "Вікно: 3 кадри минулого, 6 майбутнього, 2 Гц.",
+        ],
+        size=22, gap=8,
+    )
+    y += 10
+    s.rect(C1, y, CW, 224, fill="0F1118", radius=12)
+    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 224)
+    s.ops[-1]["fy"] = 0.62
+    y += 224 + 8
+    y = put(
+        s, C1, y, CW,
+        "scene-0061, nuScenes mini, метри. Пунктир: минуле. Жовта лінія: правда. Зелений пунктир: прогноз "
+        "«з тією ж швидкістю».",
+        size=18, color=MUTED,
+    )
+    left_bottom = y
+
+    # ============================================================== column 2: method
+    y = heading(s, C2, body, "Метод")
+
+    def box(x, y, w, h, label, fill=CARD, line=HAIR, color=TEXT, bold=False, size=20):
+        s.rect(x, y, w, h, fill=fill, line=line, radius=10)
+        s.text(x + 8, y, w - 16, h, label, size=size, color=color, bold=bold, align="c", anchor="m")
+
+    def arrow(x, ya, yb, color=TEXT):
+        s.line(x, ya, x, yb, color=color, lw=3)
+        s.line(x - 7, yb - 9, x, yb, color=color, lw=3)
+        s.line(x + 7, yb - 9, x, yb, color=color, lw=3)
+
+    lw_ = (CW - 14) // 2
+    xl, xr = C2, C2 + CW - lw_
+    box(C2, y, CW, 62, "Вхід: 3 минулі кадри + прогноз за простою фізикою")
+    arrow(xl + lw_ // 2, y + 62, y + 84)
+    arrow(xr + lw_ // 2, y + 62, y + 84)
+    y += 86
+    s.rect(xl, y, lw_, 34, fill=SLATE, radius=8)
+    s.text(xl, y, lw_, 34, "BEV", size=20, bold=True, color=CREAM, align="c", anchor="m")
+    s.rect(xr, y, lw_, 34, fill=AMBER, radius=8)
+    s.text(xr, y, lw_, 34, "Об'єктна", size=20, bold=True, color=TEXT, align="c", anchor="m")
+    box(xl, y + 42, lw_, 80, "Растр 200 × 200 (0,5 м)")
+    box(xr, y + 42, lw_, 80, "Запис на агента, 16 сусідів, дорога")
+    arrow(xl + lw_ // 2, y + 122, y + 142, SLATE)
+    arrow(xr + lw_ // 2, y + 122, y + 142, AMBER_TEXT)
+    box(xl, y + 144, lw_, 56, "U-Net: поправка")
+    box(xr, y + 144, lw_, 56, "Поправка до позицій")
+    arrow(xl + lw_ // 2, y + 200, y + 222, SLATE)
+    arrow(xr + lw_ // 2, y + 200, y + 222, AMBER_TEXT)
+    y += 224
+    box(C2, y, CW, 70, "6 карт зайнятості. Однакові метрики: IoU, Chamfer, ADE/FDE", fill=RAISED)
+    y += 70 + 14
+    y = heading(s, C2, y, "Наш внесок")
+    y = put(
+        s, C2, y, CW,
+        [
+            {"runs": [("Наше: ", {"bold": True}),
+                      ("обидві моделі й навчання, фізичні baseline, метрики, bootstrap за сценами, абляції.", {})]},
+            {"runs": [("Готове: ", {"bold": True}),
+                      ("дані nuScenes [1], ідея U-Net [2], ідея передачі повідомлень [3].", {})]},
+        ],
+        size=22, gap=8,
+    )
+    y += 16
+    ph_h = max(130, left_bottom - y)
+    ph(s, C2, y, CW, ph_h, "Вставити: приклад прогнозу", "минуле, правда, BEV, об'єктна на одній сцені")
+    center_bottom = y + ph_h
+
+    # ============================================================== column 3: results
+    y = heading(s, C3, body, "Результати")
+    y = put(s, C3, y, CW, "150 сцен перевірки, IoU: вище краще.", size=18, color=MUTED)
+    y += 6
+    cols = [("Метод", 0, "l"), ("1 с", 178, "r"), ("2 с", 238, "r"), ("3 с", 298, "r"), ("сер.", CW, "r")]
+    for name, xe, al in cols:
+        if al == "l":
+            s.text(C3, y, 120, 26, name, size=18, color=MUTED)
+        else:
+            s.text(C3 + xe - 60, y, 60, 26, name, size=18, color=MUTED, align="r")
+    y += 28
+    s.line(C3, y, C3 + CW, y, color=TEXT, lw=1.5)
+    rows = [
+        ("Нерухомо", ".595", ".512", ".460", ".522", False),
+        ("Швидкість", ".806", ".644", ".529", ".660", False),
+        ("По дузі", ".815", ".662", ".549", ".675", False),
+        ("BEV", ".812", ".669", ".563", ".681", False),
+        ("Об'єктна", ".823", ".682", ".569", ".691", True),
+    ]
+    for name, a, b, c, d, hot in rows:
+        if hot:
+            s.rect(C3 - 6, y + 2, CW + 12, 34, fill=AMBER_SOFT, radius=8)
+        s.text(C3, y + 2, 120, 34, name, size=20, bold=hot, anchor="m")
+        for (_, xe, _), v in zip(cols[1:], (a, b, c, d)):
+            s.text(C3 + xe - 60, y + 2, 60, 34, "0," + v[1:], size=20, bold=hot, align="r", anchor="m")
+        y += 38
+        s.line(C3, y, C3 + CW, y, color=HAIR)
+    y = put(s, C3, y + 6, CW,
+            "Нерухомо = persistence, Швидкість = constant velocity, По дузі = constant turn.",
+            size=18, color=MUTED)
+    y = heading(s, C3, y + 12, "Абляції")
+    ab = [("Без сусідів", 0.0056, GREY), ("Лише історія", 0.0080, GREY), ("Повна", 0.0099, AMBER),
+          ("Без карти", 0.0111, GREY)]
+    bx0, scale_ = C3 + 150, 8200
+    top = y
+    for name, val, col in ab:
+        s.text(C3, y, 146, 32, name, size=20, bold=col == AMBER, anchor="m")
+        s.rect(bx0, y + 5, val * scale_, 22, fill=col, radius=3)
+        s.text(bx0 + val * scale_ + 8, y, 80, 32, "+" + f"{val:.4f}".replace(".", ","), size=18, anchor="m")
+        y += 34
+    s.line(bx0, top, bx0, y, color=TEXT, lw=1)
+    y = put(s, C3, y + 2, CW, "Виграш IoU над BEV, середнє за 3 зерна.", size=18, color=MUTED)
+    y = heading(s, C3, y + 12, "Висновок")
+    y = put(
+        s, C3, y, CW,
+        [
+            "Список учасників трохи точніший за карту зверху.",
+            {"runs": [("Помилка BEV: ", {"bold": True}), ("площа правильна (≈1,00), клітинки не ті.", {})]},
+            {"runs": [("Межі: ", {"bold": True}),
+                      ("ідеальні анотації, два міста, відкрита петля. Це не доказ безпеки.", {})]},
+        ],
+        size=22, gap=8,
+    )
+    right_bottom = y
+
+    # ============================================================== footer
+    print(f"column bottoms: left {left_bottom:.0f}, centre {center_bottom:.0f}, right {right_bottom:.0f}")
+    fy = max(left_bottom, center_bottom, right_bottom) + 18
+    s.line(M, fy, R, fy, color=HAIR, lw=2)
+    y = put(s, M, fy + 12, 975, "Джерела", size=22, bold=True)
+    y = put(
+        s, M, y + 2, 975,
+        [
+            "[1] Caesar H. et al. nuScenes: A multimodal dataset for autonomous driving. CVPR 2020.",
+            "[2] Ronneberger O., Fischer P., Brox T. U-Net: Convolutional networks for biomedical image "
+            "segmentation. MICCAI 2015.",
+            "[3] Gilmer J. et al. Neural message passing for quantum chemistry. ICML 2017.",
+            "[4] Ha D., Schmidhuber J. World Models. arXiv:1803.10122, 2018.",
+        ],
+        size=18, color=TEXT2, gap=2,
+    )
+    y = put(
+        s, M, y + 6, 975,
+        "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle. Про AI-інструменти див. README, розділ AI usage.",
+        size=18, color=MUTED,
+    )
+    qr = 112
+    s.rect(R - qr - 16, fy + 12, qr + 16, qr + 16, fill="FFFFFF", line=HAIR, radius=8)
+    s.image(HERE / "qr_repo.png", R - qr - 8, fy + 20, qr, qr)
+    footer_bottom = max(y, fy + qr + 28)
+    return s, footer_bottom
+
+
+# ----------------------------------------------------------------------------- renderer
+
+
+def _dash_line(d, x1, y1, x2, y2, col, w, step=16, on=10):
+    length = max(((x2 - x1) ** 2 + (y2 - y1) ** 2) ** 0.5, 1)
+    n = int(length // step) + 1
+    for i in range(n):
+        a = i * step / length
+        b = min((i * step + on) / length, 1)
+        d.line([x1 + (x2 - x1) * a, y1 + (y2 - y1) * a, x1 + (x2 - x1) * b, y1 + (y2 - y1) * b], fill=col, width=w)
+
+
+def render(s):
+    S = SCALE
+    img = Image.new("RGB", (W * S, H * S), "#" + BG)
+    d = ImageDraw.Draw(img)
+    warnings = []
+    for op in s.ops:
+        k = op["k"]
+        if k == "rect":
+            x0, y0 = op["x"] * S, op["y"] * S
+            x1, y1 = (op["x"] + op["w"]) * S - 1, (op["y"] + op["h"]) * S - 1
+            fill = "#" + op["fill"] if op["fill"] else None
+            outline = "#" + op["line"] if op["line"] else None
+            width = max(1, round(op["lw"] * S))
+            if op["dash"] and outline:
+                for a, b in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+                    _dash_line(d, a[0], a[1], b[0], b[1], outline, width, step=16 * S // 2, on=10 * S // 2)
+            elif op["r"]:
+                d.rounded_rectangle([x0, y0, x1, y1], radius=op["r"] * S, fill=fill, outline=outline, width=width)
+            else:
+                d.rectangle([x0, y0, x1, y1], fill=fill, outline=outline, width=width)
+        elif k == "line":
+            col = "#" + op["color"]
+            w = max(1, round(op["lw"] * S))
+            pts = [op["x1"] * S, op["y1"] * S, op["x2"] * S, op["y2"] * S]
+            if op["dash"]:
+                _dash_line(d, *pts, col, w, step=16 * S // 2, on=10 * S // 2)
+            else:
+                d.line(pts, fill=col, width=w)
+        elif k == "img":
+            im = Image.open(op["path"]).convert("RGB")
+            iw, ih = im.size
+            bw, bh = round(op["w"] * S), round(op["h"] * S)
+            sc = max(bw / iw, bh / ih)
+            im = im.resize((round(iw * sc), round(ih * sc)), Image.LANCZOS)
+            left, top = (im.width - bw) // 2, round((im.height - bh) * op.get("fy", 0.5))
+            img.paste(im.crop((left, top, left + bw, top + bh)), (round(op["x"] * S), round(op["y"] * S)))
+        elif k == "text":
+            y = op["y"] * S
+            laid, total = [], 0
+            for i, p in enumerate(op["paras"]):
+                lines = _wrap(p, op["w"])
+                laid.append((p, lines))
+                total += len(lines) * p["size"] * LINE * S + (p["gap"] * S if i < len(op["paras"]) - 1 else 0)
+            if total > op["h"] * S + 2:
+                first = op["paras"][0]["runs"][0][0][:36]
+                warnings.append(f"text overflows its box by {(total - op['h'] * S) / S:.0f} units ({first!r})")
+            if op["anchor"] == "m":
+                y += (op["h"] * S - total) / 2
+            for i, (p, lines) in enumerate(laid):
+                for words, width in lines:
+                    x = op["x"] * S
+                    if op["align"] == "c":
+                        x += (op["w"] * S - width) / 2
+                    elif op["align"] == "r":
+                        x += op["w"] * S - width
+                    for word, f, col in words:
+                        d.text((x, y), word, font=f, fill="#" + col)
+                        x += f.getlength(word) + f.getlength(" ")
+                    y += p["size"] * LINE * S
+                if i < len(laid) - 1:
+                    y += p["gap"] * S
+    return img, warnings
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--out", type=Path, default=OUT)
+    ap.add_argument("--png", type=Path, default=None, help="also save the page as a PNG")
+    args = ap.parse_args()
+    s, bottom = build()
+    print(f"content ends at y={bottom:.0f} of {H}")
+    if bottom > H - 24:
+        print(f"WARNING: content runs past the page by {bottom - (H - 24):.0f} units")
+    img, warnings = render(s)
+    for w in warnings:
+        print("WARNING", w)
+    img.save(args.out, "PDF", resolution=DPI, quality=95)
+    if args.png:
+        img.save(args.png)
+    print(f"wrote {args.out} ({img.width} x {img.height} px, {DPI:.0f} dpi)")
+
+
+if __name__ == "__main__":
+    main()
