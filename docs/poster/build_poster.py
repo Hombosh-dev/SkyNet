@@ -168,9 +168,9 @@ def build():
     put(s, R - 334, hy, 334, "Список учасників", size=30, font=SERIF)
     scene(s, M, hy + 44, "grid", cell=12, gap=2)
     scene(s, R - 334, hy + 44, "agents", cell=12, gap=2)
-    cy = hy + 44 + 194 + 6
-    put(s, M, cy, 334, "Кожна клітинка або зайнята, або вільна", size=20, color=TEXT2)
-    put(s, R - 334, cy, 334, "У кожного свій запис: де він, куди їде, хто поруч", size=20, color=TEXT2)
+    cy = hy + 44 + 194 + 4
+    put(s, M, cy, 334, "Клітинка зайнята або вільна", size=20, color=TEXT2)
+    put(s, R - 334, cy, 334, "Кожен має свій запис", size=20, color=TEXT2)
     s.rect(W // 2 - 50, hy + 4, 100, 36, fill=TEXT, radius=18)
     s.text(W // 2 - 50, hy + 4, 100, 36, "проти", size=22, bold=True, color=CREAM, align="c", anchor="m")
     put(s, 384, hy + 54, 432, "Наскільки прогноз збігся з реальністю", size=20, color=MUTED, align="c")
@@ -182,7 +182,7 @@ def build():
     )
     put(s, 384, hy + 142, 432, "список учасників проти карти зверху", size=20, color=TEXT2, align="c")
     put(s, 384, hy + 178, 432, "Різниця мала, але стабільна", size=22, bold=True, align="c")
-    body = cy + 44 + 10
+    body = cy + 26 + 10
 
     # ============================================================== column 1: abstract, data
     y = heading(s, C1, body, "Анотація")
@@ -190,7 +190,8 @@ def build():
         s, C1, y, CW,
         [
             {"runs": [("Задача. ", {"bold": True}),
-                      ("Автономне авто має знати, де за 1, 2 і 3 секунди будуть інші машини й люди. "
+                      ("Автономне авто має знати, де за 1, 2 і 3 секунди будуть інші машини й люди, щоб гальмувати "
+                       "вчасно. "
                        "Нейромережа (програма, що вчиться на прикладах) бачить 3 останні знімки дороги й малює, що буде далі.", {})]},
             {"runs": [("Питання. ", {"bold": True}),
                       ("Як показати дорогу комп'ютеру: картою зверху чи списком учасників? Порівняли "
@@ -204,18 +205,17 @@ def build():
     y = put(
         s, C1, y, CW,
         "850 записаних поїздок авто в Бостоні й Сінгапурі (nuScenes). Навчали на 700, перевіряли на 150 "
-        "нових, як на іспиті.",
+        "нових, як на іспиті. Ще 50 навчальних слугували пробним іспитом.",
         size=22,
     )
     y += 10
-    s.rect(C1, y, CW, 154, fill="0F1118", radius=12)
-    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 154)
+    s.rect(C1, y, CW, 110, fill="0F1118", radius=12)
+    s.image(FIGURES / "progress_object_forecasts.png", C1, y, CW, 110)
     s.ops[-1]["fy"] = 0.62
-    y += 154 + 8
+    y += 110 + 8
     y = put(
         s, C1, y, CW,
-        "Сцена згори, метри. Пунктир: що було. Жовта лінія: що сталося. Зелений пунктир: простий "
-        "прогноз.",
+        "Згори, метри. Пунктир: що було. Жовта: що сталося. Зелена: простий прогноз.",
         size=18, color=MUTED,
     )
     left_bottom = y
@@ -234,38 +234,45 @@ def build():
 
     lw_ = (CW - 14) // 2
     xl, xr = C2, C2 + CW - lw_
-    box(C2, y, CW, 62, "3 останні знімки + підказка за простим правилом «їде як їхав»")
-    arrow(xl + lw_ // 2, y + 62, y + 84)
-    arrow(xr + lw_ // 2, y + 62, y + 84)
-    y += 86
+    box(C2, y, CW, 56, "3 останні знімки + підказка за простим правилом «їде як їхав»")
+    arrow(xl + lw_ // 2, y + 56, y + 76)
+    arrow(xr + lw_ // 2, y + 56, y + 76)
+    y += 78
     s.rect(xl, y, lw_, 34, fill=SLATE, radius=8)
     s.text(xl, y, lw_, 34, "Карта зверху", size=20, bold=True, color=CREAM, align="c", anchor="m")
     s.rect(xr, y, lw_, 34, fill=AMBER, radius=8)
     s.text(xr, y, lw_, 34, "Список", size=20, bold=True, color=TEXT, align="c", anchor="m")
-    box(xl, y + 42, lw_, 76, "Сітка 200 × 200 клітинок по півметра")
-    box(xr, y + 42, lw_, 76, "Запис про кожного, 16 сусідів, дорога")
-    arrow(xl + lw_ // 2, y + 118, y + 138, SLATE)
-    arrow(xr + lw_ // 2, y + 118, y + 138, AMBER_TEXT)
-    box(xl, y + 140, lw_, 76, "Нейромережа виправляє підказку")
-    box(xr, y + 140, lw_, 76, "Нейромережа виправляє положення")
-    arrow(xl + lw_ // 2, y + 216, y + 238, SLATE)
-    arrow(xr + lw_ // 2, y + 216, y + 238, AMBER_TEXT)
-    y += 240
-    box(C2, y, CW, 62, "Прогноз на 3 секунди порівнюємо з тим, що було насправді", fill=RAISED)
-    y += 62 + 14
+    box(xl, y + 42, lw_, 70, "Сітка 200 × 200 клітинок по півметра")
+    box(xr, y + 42, lw_, 70, "Запис про кожного, 16 сусідів, дорога")
+    arrow(xl + lw_ // 2, y + 112, y + 130, SLATE)
+    arrow(xr + lw_ // 2, y + 112, y + 130, AMBER_TEXT)
+    box(xl, y + 132, lw_, 70, "Нейромережа виправляє підказку")
+    box(xr, y + 132, lw_, 70, "Нейромережа виправляє положення")
+    arrow(xl + lw_ // 2, y + 202, y + 222, SLATE)
+    arrow(xr + lw_ // 2, y + 202, y + 222, AMBER_TEXT)
+    y += 224
+    box(C2, y, CW, 56, "Прогноз на 3 секунди порівнюємо з тим, що було насправді", fill=RAISED)
+    y += 56 + 10
     y = heading(s, C2, y, "Наш внесок")
     y = put(
         s, C2, y, CW,
         [
             {"runs": [("Наше: ", {"bold": True}),
-                      ("обидві нейромережі, їх навчання, чесне порівняння, перевірки.", {})]},
+                      ("обидві нейромережі, навчання, порівняння.", {})]},
             {"runs": [("Готове: ", {"bold": True}),
-                      ("дані nuScenes [1] та ідеї U-Net [2] і «обміну повідомленнями» [3].", {})]},
+                      ("дані [1], ідеї U-Net [2] і «обміну повідомленнями» [3].", {})]},
         ],
         size=22, gap=8,
     )
+    y = put(
+        s, C2, y + 6, CW,
+        [{"runs": [("Чому так: ", {"bold": True}),
+                   ("карту зверху часто беруть в автономному водінні [5], список записує кожного окремо. "
+                    "Підказка дає старт: нейромережа лише виправляє.", {})]}],
+        size=20,
+    )
     y += 14
-    ph_h = max(110, left_bottom - y)
+    ph_h = max(92, left_bottom - y)
     ph(s, C2, y, CW, ph_h, "Вставити: приклад прогнозу", "що було, що сталося, карта, список")
     center_bottom = y + ph_h
 
@@ -318,7 +325,7 @@ def build():
 
     # ============================================================== footer
     print(f"column bottoms: left {left_bottom:.0f}, centre {center_bottom:.0f}, right {right_bottom:.0f}")
-    fy = max(left_bottom, center_bottom, right_bottom) + 14
+    fy = max(left_bottom, center_bottom, right_bottom) + 10
     s.line(M, fy, R, fy, color=HAIR, lw=2)
     y = put(s, M, fy + 12, 975, "Джерела", size=22, bold=True)
     y = put(
@@ -329,6 +336,7 @@ def build():
             "segmentation. MICCAI 2015.",
             "[3] Gilmer J. et al. Neural message passing for quantum chemistry. ICML 2017.",
             "[4] Ha D., Schmidhuber J. World Models. arXiv:1803.10122, 2018.",
+            "[5] Liu Z. et al. BEVFusion: Multi-task multi-sensor fusion. ICRA 2023.",
         ],
         size=18, color=TEXT2, gap=2,
     )
