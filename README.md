@@ -216,20 +216,6 @@ flake8 src/ scripts/ tests/ && black --check src/ scripts/ tests/ && isort --che
 
 ---
 
-## AI usage
-
-Tools: **Claude Code** (Anthropic), used by Vasylchenko. It was used to write and refactor code (the BEV and
-object-centric world models, training and evaluation scripts, the bootstrap, the ablation and seed
-scripts, tests), to run local checks, and to draft the results text. No data was generated or
-labelled with it, and no model weights come from it.
-
-How the output was checked: the test suite (`pytest`) and lint run in CI; training and evaluation
-ran on Kaggle, not only on the machine where the code was written; every claim about a difference
-rests on a paired bootstrap over scenes, and explanations were tested by ablations instead of being
-asserted (one explanation, that BEV blurs its boxes, was refuted this way and removed). Numbers in
-`results/` are copied from run outputs.
-<!-- Author: describe how you reviewed the code (the course asks that every line can be explained) and add every other AI tool used by any member, including any that launched the Kaggle runs. -->
-
 ## Contribution statement
 
 - **Vasylchenko:** BEV world model (model, motion prior, training, test-time augmentation and ensemble),
