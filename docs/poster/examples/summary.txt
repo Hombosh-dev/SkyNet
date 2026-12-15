@@ -1,0 +1,5 @@
+281 test windows compared at 3 s (IoU, higher is better)
+
+object_wins: scene-0798, window 3077, sample 96759fe0ba264f178d7d60ef4dc129b7: BEV 0.061, object-centric 0.312
+about_equal: scene-0014, window 96, sample a3a642471c514dcaa0d1c9c349f16557: BEV 0.584, object-centric 0.584
+bev_wins: scene-0800, window 3158, sample 7ceeb5f1f6864b03a8f72fca507acdee: BEV 0.267, object-centric 0.058

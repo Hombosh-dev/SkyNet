@@ -8,7 +8,7 @@ in git history.
 | Representation | Code | Checkpoint |
 |---|---|---|
 | Object-centric | `src/skynet/models/object_centric/` (`ObjectWorldModel`) | `object_world_model.pt`, written by `scripts/compare_representations.py`; not committed |
-| BEV | `src/skynet/models/bev/` (`BEVWorldModel`), trained by `notebooks/BEVFusion_Encoder.ipynb` | `bev_world_model.pt` (road map, 36 epochs); not committed, link to be added |
+| BEV | `src/skynet/models/bev/` (`BEVWorldModel`), trained by `notebooks/BEVFusion_Encoder.ipynb` | `bev_world_model.pt` (road map, 36 epochs); not committed; kept by the team from the Kaggle run, retrain with the notebook |
 | Latent BEV | not done | — |
 
 Both checkpoints are small (about 30 MB) and store `state_dict` and `model_kw`, which is enough to
