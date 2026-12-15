@@ -316,7 +316,6 @@ def build():
     print(f"content above the footer ends at {fy:.0f}")
     s.line(M, fy, R, fy, color=HAIR, lw=2)
     y = put(s, M, fy + 10, 300, "Джерела", size=20, bold=True)
-    put(s, 420, fy + 14, R - 420 - 130, "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle.", size=16, color=MUTED, align="r")
     y = put(
         s, M, y + 2, 930,
         [
