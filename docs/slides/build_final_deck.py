@@ -142,7 +142,7 @@ AGENTS = [
 NEIGHBOURS = [(1, 2), (1, 3), (1, 4), (4, 5), (4, 6)]
 
 
-def scene(s, x, y, mode, cell=20, gap=2):
+def scene(s, x, y, mode, cell=20, gap=2, labels=True):
     """The same street twice: as a raster of cells (mode 'grid') or as agents (mode 'agents')."""
     step = cell + gap
     for r, row in enumerate(SCENE):
@@ -161,7 +161,8 @@ def scene(s, x, y, mode, cell=20, gap=2):
             bx, by = x + c0 * step, y + r0 * step
             bw, bh = (c1 - c0) * step + cell, (r1 - r0) * step + cell
             s.rect(bx, by, bw, bh, fill=AMBER, line=TEXT, lw=1, radius=3)
-            s.text(bx, by, bw, bh, str(i), size=14, bold=True, align="c", anchor="m")
+            if labels:
+                s.text(bx, by, bw, bh, str(i), size=14, bold=True, align="c", anchor="m")
     return (SCENE and len(SCENE[0]) * step - gap, len(SCENE) * step - gap)
 
 
