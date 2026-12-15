@@ -119,9 +119,9 @@ def put(s, x, y, w, paras, **kw):
     return y + op["h"]
 
 
-def heading(s, x, y, label, color=TEXT):
+def heading(s, x, y, label, color=TEXT, w=CW):
     s.rect(x, y + 4, 7, 34, fill=AMBER)
-    return put(s, x + 20, y, CW - 20, label, size=34, font=SERIF, color=color) + 10
+    return put(s, x + 20, y, w - 20, label, size=34, font=SERIF, color=color) + 10
 
 
 # ----------------------------------------------------------------------------- the poster
@@ -163,29 +163,36 @@ def build():
             "Український католицький університет · Факультет прикладних наук · Ментор: Марта Сумик",
             size=19, color=MUTED)
 
+    y = put(s, M, y + 6, R - M,
+            [{"runs": [("Анотація. ", {"bold": True}),
+                       ("Авто має знати, де за 3 секунди будуть інші машини й люди, щоб гальмувати вчасно. "
+                        "Ми навчили дві нейромережі: вони дивляться на 3 останні знімки дороги й малюють, що буде далі. "
+                        "Порівняли на однакових даних два способи показати дорогу: картою зверху чи списком учасників.", {})]}],
+            size=19, color=TEXT2)
+
     # --- the one thing to remember
     ty = y + 18
-    s.rect(M, ty, R - M, 124, fill=RAISED, radius=16)
+    s.rect(M, ty, R - M, 112, fill=RAISED, radius=16)
     put(s, M + 24, ty + 10, 560, "Наскільки прогноз збігся з реальністю (більше краще)", size=18, color=MUTED)
-    put(s, M + 24, ty + 34, 250,
+    put(s, M + 24, ty + 30, 250,
         [{"runs": [("69,1 %", {"color": MAROON})]}], size=56, font=SERIF)
     put(s, M + 258, ty + 48, 80, "проти", size=24, color=MUTED, align="c")
-    put(s, M + 345, ty + 34, 250,
+    put(s, M + 345, ty + 30, 250,
         [{"runs": [("68,1 %", {"color": SLATE})]}], size=56, font=SERIF)
-    put(s, M + 24, ty + 98, 250, "список учасників", size=17, color=TEXT2)
-    put(s, M + 345, ty + 98, 250, "карта зверху", size=17, color=TEXT2)
+    put(s, M + 24, ty + 88, 250, "список учасників", size=17, color=TEXT2)
+    put(s, M + 345, ty + 88, 250, "карта зверху", size=17, color=TEXT2)
     put(s, 700, ty + 16, R - 700 - 24,
         [{"runs": [("Список трохи точніший. ", {"bold": True}),
                    ("Різниця мала, але стабільна: так вийшло на 150 нових сценах і в трьох повторах.", {})]}],
         size=22, anchor="m")
-    s.ops[-1]["h"] = 92
+    s.ops[-1]["h"] = 80
 
     # --- examples: the biggest picture on the poster
-    y = heading(s, M, ty + 124 + 16, "Так це виглядає")
+    y = heading(s, M, ty + 112 + 14, "Так це виглядає")
     y = put(s, M, y - 4, R - M,
             "Вид на дорогу згори, вперед угору. Кожен прямокутник це машина чи людина, бежева смуга це дорога.",
             size=20, color=TEXT2)
-    pw, gp, ph_ = 262, 13, 116
+    pw, gp, ph_ = 262, 13, 72
     y += 6
     labels = ["було", "сталося через 3 с", "прогноз: карта зверху", "прогноз: список"]
     for j, lab in enumerate(labels):
@@ -210,41 +217,53 @@ def build():
     put(s, 690, y, R - 690, "Найкращий і найгірший з 281 для списку", size=18, color=MUTED, align="r")
     y += 34
 
-    # --- method: one picture from input to output
-    y = heading(s, M, y + 8, "Як це працює")
+    # --- method: one picture from input to output, with what sets the two ways apart
+    y = heading(s, M, y + 8, "Чим карта відрізняється від списку", w=900)
     my = y + 4
-    lane_h, lane_gap = 76, 10
+    lane_h, lane_gap = 92, 8
     total_h = 2 * lane_h + lane_gap
-    box(M, my, 176, total_h, "3 останні знімки дороги + проста підказка «їде як їхав»", size=19)
-    arrow(M + 176 + 4, M + 176 + 30, my + total_h // 2)
-    for k, (mode, name, text, colr) in enumerate((
-            ("grid", "Карта зверху", "сітка клітинок, зайнята чи вільна", SLATE),
-            ("agents", "Список", "запис про кожного, 16 сусідів, дорога", AMBER_TEXT))):
+    lx0, lw = M + 176, 740
+    box(M, my, 150, total_h, "3 останні знімки дороги + проста підказка «їде як їхав»", size=17)
+    arrow(M + 154, M + 174, my + total_h // 2)
+    lanes = (
+        ("grid", "Карта зверху", SLATE,
+         "Дорога як картинка з 200 × 200 клітинок: кожна зайнята чи вільна.",
+         "один формат для всього на дорозі; для картинок є готові методи [2].",
+         "нейромережа сама вгадує, які клітинки належать одній машині."),
+        ("agents", "Список учасників", AMBER_TEXT,
+         "Кожен учасник окремо: де він, куди їде, і його сусіди (інші учасники поруч, до 16).",
+         "бачить, що роблять сусіди, тому краще вгадує рух кожного.",
+         "потрібен готовий список; у справжньому авто його дав би детектор."),
+    )
+    for k, (mode, name, colr, what, pro, con) in enumerate(lanes):
         ly = my + k * (lane_h + lane_gap)
-        s.rect(M + 206, ly, 520, lane_h, fill=CARD, line=HAIR, radius=10)
-        scene(s, M + 218, ly + 4, mode, cell=5, gap=1, labels=False)
-        put(s, M + 380, ly + 12, 170, name, size=21, bold=True, color=colr)
-        put(s, M + 380, ly + 38, 170, text, size=16, color=TEXT2)
-        arrow(M + 556, M + 582, ly + lane_h // 2, colr)
-        box(M + 586, ly + 10, 132, lane_h - 20, "нейромережа виправляє", size=16)
-    arrow(M + 730, M + 756, my + total_h // 2)
-    box(M + 760, my, R - M - 760, total_h, "Прогноз на 3 секунди порівнюємо з тим, що було насправді", fill=RAISED, size=19)
-    y = my + total_h + 12
-    cw2 = (R - M - 24) // 2
-    put(s, M, y, cw2,
+        s.rect(lx0, ly, lw, lane_h, fill=CARD, line=HAIR, radius=10)
+        scene(s, lx0 + 12, ly + 4, mode, cell=5, gap=1, labels=False)
+        ty_ = put(s, lx0 + 172, ly + 8, lw - 184,
+                  [{"runs": [(name + ". ", {"bold": True, "color": colr}), (what, {})]}],
+                  size=16, color=TEXT2)
+        put(s, lx0 + 172, ty_ + 3, lw - 184,
+            [{"runs": [("+ ", {"bold": True, "color": "2F7D32"}), (pro, {})]},
+             {"runs": [("− ", {"bold": True, "color": "B3261E"}), (con, {})]}],
+            size=16, color=TEXT, gap=2)
+    arrow(lx0 + lw + 4, lx0 + lw + 20, my + total_h // 2)
+    box(lx0 + lw + 24, my, R - (lx0 + lw + 24), total_h,
+        "нейромережа виправляє підказку, прогноз на 3 с порівнюємо з тим, що було", fill=RAISED, size=15)
+    y = put(
+        s, M, my + total_h + 10, R - M,
         [{"runs": [("Дані: ", {"bold": True}),
-                   ("850 записаних поїздок авто (Бостон, Сінгапур): 700 для навчання, 150 нових для іспиту.", {})]}],
-        size=19)
-    y2 = put(s, M + cw2 + 24, y, cw2,
-             [{"runs": [("Наше: ", {"bold": True}), ("обидві нейромережі й порівняння. ", {}),
-                        ("Готове: ", {"bold": True}), ("дані [1], ідеї [2], [3], [5].", {})]}],
-             size=19)
-    y = max(y2, y + 46) + 14
+                   ("850 записаних поїздок авто (Бостон, Сінгапур): 700 для навчання, 150 нових для іспиту, ще 50 для налаштувань. ", {}),
+                   ("Наше: ", {"bold": True}), ("обидві нейромережі й порівняння. ", {}),
+                   ("Готове: ", {"bold": True}), ("дані [1], ідеї [2], [3], [5]. ", {}),
+                   ("Чому так: ", {"bold": True}),
+                   ("нейромережа лише виправляє просту підказку, а не вгадує з нуля; карту зверху часто беруть в автономному водінні [5].", {})]}],
+        size=18,
+    ) + 10
 
     # --- results: a table whose rows carry their own bars
     y = heading(s, M, y, "Результати")
     tw = 700
-    y = put(s, M, y - 4, tw, "Збіг прогнозу з реальністю, %, 150 нових сцен. Смужка: середнє, шкала від 50 %.", size=17, color=MUTED)
+    y = put(s, M, y - 4, tw, "Збіг прогнозу з реальністю, %, більше краще. 150 нових сцен. Смужка: середнє, шкала від 50 %.", size=17, color=MUTED)
     y += 4
     nx, bx, bw_ = M, M + 168, 250
     cols = [("1 с", M + tw - 168), ("2 с", M + tw - 112), ("3 с", M + tw - 56)]
@@ -261,7 +280,7 @@ def build():
         ("Карта зверху", 68.1, ("81,2", "66,9", "56,3"), SLATE, "68,1"),
         ("Список", 69.1, ("82,3", "68,2", "56,9"), AMBER, "69,1"),
     ]
-    rh = 33
+    rh = 29
     for name, avg, vals, colr, lab in data:
         hot = name == "Список"
         if hot:
@@ -283,7 +302,7 @@ def build():
     ry = put(
         s, rx, ry + 2, R - rx,
         [
-            "Список на 1 пункт точніший за карту. Сусіди важливі: без них перевага вдвічі менша.",
+            "Список на 1 пункт точніший за карту. Сусіди (інші учасники поруч) важливі: без них перевага вдвічі менша.",
             {"runs": [("Межі: ", {"bold": True}),
                       ("дані ідеальні (хто де, розмітила людина), два міста, перевірка на записах, "
                        "а не на дорозі. Це не доказ безпеки.", {})]},
@@ -295,7 +314,8 @@ def build():
     # --- footer
     print(f"content above the footer ends at {fy:.0f}")
     s.line(M, fy, R, fy, color=HAIR, lw=2)
-    y = put(s, M, fy + 10, 940, "Джерела", size=20, bold=True)
+    y = put(s, M, fy + 10, 300, "Джерела", size=20, bold=True)
+    put(s, 420, fy + 14, R - 420 - 130, "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle.", size=16, color=MUTED, align="r")
     y = put(
         s, M, y + 2, 930,
         [
@@ -305,9 +325,8 @@ def build():
             "[4] Ha D., Schmidhuber J. World Models. arXiv:1803.10122, 2018.",
             "[5] Liu Z. et al. BEVFusion: Multi-task multi-sensor fusion. ICRA 2023.",
         ],
-        size=16, color=TEXT2, gap=1,
+        size=15, color=TEXT2, gap=1,
     )
-    y = put(s, M, y + 4, 930, "Код: github.com/Hombosh-dev/SkyNet. Подяки: GPU Kaggle.", size=16, color=MUTED)
     qr = 104
     s.rect(R - qr - 14, fy + 10, qr + 14, qr + 14, fill="FFFFFF", line=HAIR, radius=8)
     s.image(HERE / "qr_repo.png", R - qr - 7, fy + 17, qr, qr)
