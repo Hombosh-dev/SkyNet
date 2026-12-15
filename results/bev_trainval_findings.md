@@ -226,3 +226,132 @@ All eight differences are significant, including the loss to the prior at 1 s. T
 constant turn is small (+0.0058), comes with the road map as an extra input the baselines do not
 have, rests on one training seed, and does not extend to Chamfer Distance (3.726 vs 3.720 m, no
 interval computed).
+
+## 13. Object-centric against BEV (`scripts/compare_representations.py`)
+
+`ObjectWorldModel` (`src/skynet/models/object_centric/world_model.py`) is the counterpart of the BEV
+model: same 3 past frames and annotations, same constant-turn prior with a zero-initialised head,
+the same road map when the BEV checkpoint uses it, and its forecast boxes are rasterised with the
+same function as the ground truth. The script reports IoU, CD, paired scene bootstrap and ADE / FDE
+on the same windows.
+
+### Trainval result
+
+Run by a teammate on Kaggle (62 min), `val`: 150 scenes, 4 819 windows, road map on for both
+learned models, one seed each. The BEV model is the 36-epoch map model of section 12.
+
+| Method | cut-off | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD avg (m) |
+|---|---|---|---|---|---|---|
+| Constant turn + still | 0.1 | 0.8146 | 0.6622 | 0.5492 | 0.6753 | 3.720 |
+| BEV (map, 36 epochs) | 0.3 | 0.8124 | 0.6685 | 0.5625 | 0.6812 | 3.726 |
+| Object-centric (map) | 0.1 | **0.8232** | **0.6816** | **0.5691** | **0.6913** | **3.639** |
+
+- Paired scene bootstrap, BEV minus object-centric: avg -0.0100 [-0.0131, -0.0072]. The
+  object-centric model is better at every horizon (all intervals reported as significant) and is
+  the only learned model that also lowers Chamfer Distance (3.639 m against 3.720 m for the prior).
+- It beats constant turn already at 1 s (+0.0084), where the BEV model is significantly worse
+  (-0.0022).
+- Trajectories (ADE at 1 / 2 / 3 s, FDE at 3 s, metres): constant turn 0.1340 / 0.2426 / 0.3716,
+  FDE 0.7504; object-centric 0.1146 / 0.1958 / 0.2900, FDE 0.5654. ADE drops by 14% / 19% / 22%.
+
+What this does and does not show:
+
+- On ideal annotations (no perception noise), with one seed and the same input, prior and metric,
+  the object-centric representation forecasts occupancy better than the BEV raster, although its
+  model is the first untuned version and the BEV one was tuned over many runs.
+- The comparison is not neutral: the object model gets each agent's box size and history and
+  rasterises its boxes with the ground-truth function. Section 14 tests whether that explains the
+  gap; it does not (the BEV forecast has the right area), the cause is where agents are placed.
+- Its cut-off is the lowest of the grid (0.1), like the prior's, so it sits on the grid edge.
+- Per-horizon intervals and the object-centric minus constant-turn intervals were not recorded
+  from the run output; only the values above were.
+- Latent BEV and a perception front end are not tested, so this answers the question for
+  annotation-level inputs only.
+
+## 14. Ablations: why is BEV behind? (`scripts/ablate_representations.py`)
+
+Section 13 leaves the cause open. The BEV model already receives the constant-turn forecast as an
+input raster, so it does not have to infer velocity from pixel shifts. What differs is the output
+and the objective: the BEV model adds a residual to occupancy logits under a soft-IoU loss, the
+object model moves each agent's box under a displacement loss. The script runs, on the same
+windows and cut-off tuning as section 13:
+
+1. **Rendering ceiling.** `oracle positions` draws the t0 agents at their true positions with the
+   prior's headings, like the object model draws its own. It bounds what any such model can score
+   and shows how much of the 0.691 is still open.
+2. **Where BEV loses.** Precision, recall and predicted / true area of the occupied cells for
+   constant turn, BEV and the object model. An area ratio above 1 with low precision means a grown
+   or blurred forecast; a misplaced one loses precision and recall together.
+3. **Information.** The object model retrained without neighbour messages (`no-neighbours`),
+   without the road map (`no-map`) and without both (`neither`, one agent's own history).
+   If `neither` still beats BEV, the gap comes from the representation and the loss, not from
+   what the models see.
+
+### Trainval result
+
+Run by a teammate on Kaggle, same `val` windows (150 scenes, 4 819), road map on, one seed per
+model. Only the values read from the run summary are recorded.
+
+**1. Rendering ceiling.** `oracle positions`: IoU avg **0.8266**, CD 3.398 m. BEV (0.6812) and
+every object model (0.6862 to 0.6920) are far below it, so the open margin is in forecasting where
+agents go, not in drawing them. The ceiling is not 1 and its CD is not 0: headings come from the
+prior and agents that appear after t0 are never drawn. It also assumes a known future, so part of
+the margin is not reachable by any deterministic forecast.
+
+**2. Where BEV loses.** The BEV forecast does not grow or blur: its predicted / true area is about
+1.00. At 3 s its precision is 0.758 and its recall 0.752. The object model has the higher recall
+(0.915 / 0.841 / 0.775 at 1 / 2 / 3 s) and, at 1 s and 2 s, the higher precision (0.913 / 0.827).
+So BEV puts the right amount of occupancy in the wrong cells more often; it is not inflating boxes.
+
+**3. Information.** IoU and CD on `val`; the gain is over BEV, 95% interval over scenes.
+
+| Variant | IoU @ 1 s | IoU @ 2 s | IoU @ 3 s | IoU avg | CD (m) | Gain over BEV (avg) |
+|---|---|---|---|---|---|---|
+| BEV (36 epochs + map) | 0.8124 | 0.6685 | 0.5625 | 0.6812 | 3.726 | - |
+| object full | 0.8232 | 0.6816 | 0.5691 | 0.6913 | 3.639 | +0.0100 [+0.0072, +0.0131] |
+| object no-neighbours | 0.8197 | 0.6760 | 0.5629 | 0.6862 | 3.654 | +0.0050 [+0.0032, +0.0069] |
+| object no-map | 0.8231 | 0.6824 | 0.5706 | 0.6920 | 3.636 | +0.0108 [+0.0079, +0.0139] |
+| object neither | 0.8239 | 0.6790 | 0.5652 | 0.6894 | 3.664 | +0.0081 [+0.0059, +0.0104] |
+
+- `neither` sees only one agent's own history, no neighbours and no map, yet it beats the BEV model
+  (which sees the whole scene and the map): +0.0081 avg, +0.0113 at 1 s, +0.0103 at 2 s; at 3 s the
+  gain (+0.0025) is within noise. The advantage is therefore not extra input information.
+- Neighbour messages help (full 0.6913 against no-neighbours 0.6862). The road map does not help
+  the object model (no-map 0.6920 against full 0.6913); the seed study below settles that this
+  small difference is real.
+
+What this settles and what it does not:
+
+- It rules out "the object model just sees more" and "BEV blurs or grows its boxes".
+- It cannot separate the representation from the objective: the object model is trained on agent
+  displacements in each agent's own frame, the BEV model on a pixel-space soft-IoU. Both differ at
+  once, so "object-centric is the better representation" holds for these two trained systems, and
+  a BEV trained with another objective is not tested.
+- One seed per model, ideal annotations, no perception noise.
+
+### Seed study (`scripts/object_seeds.py`)
+
+Each object variant trained with seeds 42, 43, 44 (Kaggle, 2 h 7 min); same `val` windows, road map
+on. IoU avg per seed, mean and standard deviation over seeds, gain over the BEV model (min..max over
+seeds), and the scene bootstrap of the seed average against BEV (95% interval):
+
+| Variant | s42 | s43 | s44 | mean | std | Gain over BEV (min..max) | Bootstrap, avg |
+|---|---|---|---|---|---|---|---|
+| full | 0.6913 | 0.6913 | 0.6910 | 0.6912 | 0.0002 | +0.0100 (+0.0099..+0.0102) | +0.0099 [+0.0074, +0.0128] |
+| no-neighbours | 0.6862 | 0.6867 | 0.6875 | 0.6868 | 0.0007 | +0.0056 (+0.0050..+0.0063) | +0.0056 [+0.0038, +0.0076] |
+| no-map | 0.6920 | 0.6927 | 0.6925 | 0.6924 | 0.0003 | +0.0112 (+0.0109..+0.0115) | +0.0111 [+0.0084, +0.0142] |
+| neither | 0.6894 | 0.6892 | 0.6892 | 0.6893 | 0.0001 | +0.0081 (+0.0080..+0.0082) | +0.0080 [+0.0058, +0.0103] |
+
+(BEV 0.6812, constant turn 0.6753.) By horizon, the gain over BEV is significant at 1 s and 2 s for
+all four variants; at 3 s it is significant for full (+0.0065 [+0.0028, +0.0106]) and no-map
+(+0.0081 [+0.0042, +0.0127]) and within noise for no-neighbours (+0.0010) and neither (+0.0025).
+
+- **The variants are not noise.** The spread over seeds (0.0001 to 0.0007) is an order of magnitude
+  below the gaps between variants and BEV (+0.0056 to +0.0112), so the object-centric advantage
+  and the ordering of the variants hold.
+- **Neighbour messages help** (full 0.6912 against no-neighbours 0.6868, a gap six times the largest
+  std) and mostly at 3 s, where only the variants with messages (and no-map, which has them) beat BEV.
+- **The road map slightly hurts the object model:** no-map is above full (+0.0012) and neither is
+  above no-neighbours (+0.0025), both larger than the seed spread. The BEV model uses the map.
+- **Not measured:** the BEV model's own seed-to-seed spread (one training run, hours per seed). The
+  +0.0100 therefore carries the scene uncertainty of its interval, but not BEV's training noise.
