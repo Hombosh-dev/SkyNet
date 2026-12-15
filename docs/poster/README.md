@@ -34,3 +34,7 @@ nuScenes trainval data and both checkpoints, so it runs on Kaggle, where they ar
    object model wins most, where the two are equal, where BEV wins most. Each folder has
    `1_past`, `2_truth`, `3_bev`, `4_list` and `strip.png`; `summary.txt` has the scenes and IoU.
 3. Download the `examples` folder and put it in `docs/poster/examples/` (done; `summary.txt` has the scenes and IoU).
+
+## Font
+
+The poster is set in Fira Sans (the font of the UCU brandbook), in `fonts/` with its SIL Open Font License. The build script loads it from there, so the poster looks the same on any machine.

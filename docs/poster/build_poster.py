@@ -30,7 +30,6 @@ from build_final_deck import (  # noqa: E402
     AMBER_TEXT,
     BG,
     CARD,
-    FONT_FILES,
     GREY,
     HAIR,
     MUTED,
@@ -67,12 +66,20 @@ C1, C2, C3 = M, M + CW + GAP, M + 2 * (CW + GAP)  # three columns
 # ----------------------------------------------------------------------------- text measuring
 
 _fonts = {}
+FIRA_FIT = 0.96  # Fira Sans is wider than Arial; this keeps the same layout
+_FIRA = HERE / "fonts"  # Fira Sans, the font of the UCU brandbook (SIL OFL, see fonts/OFL.txt)
+FONT_FILES = {
+    (SANS, False): str(_FIRA / "FiraSans-Regular.ttf"),
+    (SANS, True): str(_FIRA / "FiraSans-SemiBold.ttf"),
+    (SERIF, False): str(_FIRA / "FiraSans-SemiBold.ttf"),  # headings
+    (SERIF, True): str(_FIRA / "FiraSans-Bold.ttf"),
+}
 
 
 def _font(name, bold, size):
     key = (name, bold, size)
     if key not in _fonts:
-        _fonts[key] = ImageFont.truetype(FONT_FILES[(name, bold)], round(size * SCALE))
+        _fonts[key] = ImageFont.truetype(FONT_FILES[(name, bold)], round(size * FIRA_FIT * SCALE))
     return _fonts[key]
 
 
