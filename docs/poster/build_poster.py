@@ -172,15 +172,15 @@ def build():
 
     # --- the one thing to remember
     ty = y + 18
-    s.rect(M, ty, R - M, 112, fill=RAISED, radius=16)
+    s.rect(M, ty, R - M, 106, fill=RAISED, radius=16)
     put(s, M + 24, ty + 10, 560, "Наскільки прогноз збігся з реальністю (більше краще)", size=18, color=MUTED)
-    put(s, M + 24, ty + 30, 250,
+    put(s, M + 24, ty + 28, 250,
         [{"runs": [("69,1 %", {"color": MAROON})]}], size=56, font=SERIF)
     put(s, M + 258, ty + 48, 80, "проти", size=24, color=MUTED, align="c")
-    put(s, M + 345, ty + 30, 250,
+    put(s, M + 345, ty + 28, 250,
         [{"runs": [("68,1 %", {"color": SLATE})]}], size=56, font=SERIF)
-    put(s, M + 24, ty + 88, 250, "список учасників", size=17, color=TEXT2)
-    put(s, M + 345, ty + 88, 250, "карта зверху", size=17, color=TEXT2)
+    put(s, M + 24, ty + 84, 250, "список учасників", size=17, color=TEXT2)
+    put(s, M + 345, ty + 84, 250, "карта зверху", size=17, color=TEXT2)
     put(s, 700, ty + 16, R - 700 - 24,
         [{"runs": [("Список трохи точніший. ", {"bold": True}),
                    ("Різниця мала, але стабільна: так вийшло на 150 нових сценах і в трьох повторах.", {})]}],
@@ -188,11 +188,11 @@ def build():
     s.ops[-1]["h"] = 80
 
     # --- examples: the biggest picture on the poster
-    y = heading(s, M, ty + 112 + 14, "Так це виглядає")
-    y = put(s, M, y - 4, R - M,
-            "Вид на дорогу згори, вперед угору. Кожен прямокутник це машина чи людина, бежева смуга це дорога.",
-            size=20, color=TEXT2)
-    pw, gp, ph_ = 262, 13, 72
+    y = heading(s, M, ty + 106 + 12, "Так це виглядає")
+    put(s, 330, y - 34, R - 330, "Вид згори, вперед угору. Прямокутник це машина чи людина, бежеве це дорога.",
+        size=17, color=TEXT2, align="r")
+    y -= 14
+    pw, gp, ph_ = 262, 13, 104
     y += 6
     labels = ["було", "сталося через 3 с", "прогноз: карта зверху", "прогноз: список"]
     for j, lab in enumerate(labels):
@@ -207,6 +207,7 @@ def build():
             s.image(HERE / "examples" / folder / f"{nm}.png", M + j * (pw + gp), y, pw, ph_)
             s.ops[-1]["fy"] = fyv
             s.ops[-1]["zoom"] = 1.15
+            s.ops[-1]["sharp"] = True
         y += ph_ + 8
     lx = M
     for col, lab in (("B06A00", "прогноз влучив"), ("F0B646", "зайве"), ("9A948B", "пропущено"),
@@ -263,7 +264,7 @@ def build():
     # --- results: a table whose rows carry their own bars
     y = heading(s, M, y, "Результати")
     tw = 700
-    y = put(s, M, y - 4, tw, "Збіг прогнозу з реальністю, %, більше краще. 150 нових сцен. Смужка: середнє, шкала від 50 %.", size=17, color=MUTED)
+    y = put(s, M, y - 4, tw, "Збіг прогнозу з реальністю, %, більше краще. 150 нових сцен. Смужка від 50 %.", size=17, color=MUTED)
     y += 4
     nx, bx, bw_ = M, M + 168, 250
     cols = [("1 с", M + tw - 168), ("2 с", M + tw - 112), ("3 с", M + tw - 56)]
@@ -280,7 +281,7 @@ def build():
         ("Карта зверху", 68.1, ("81,2", "66,9", "56,3"), SLATE, "68,1"),
         ("Список", 69.1, ("82,3", "68,2", "56,9"), AMBER, "69,1"),
     ]
-    rh = 29
+    rh = 27
     for name, avg, vals, colr, lab in data:
         hot = name == "Список"
         if hot:
@@ -381,7 +382,7 @@ def render(s):
             iw, ih = im.size
             bw, bh = round(op["w"] * S), round(op["h"] * S)
             sc = max(bw / iw, bh / ih) * op.get("zoom", 1)
-            im = im.resize((round(iw * sc), round(ih * sc)), Image.LANCZOS)
+            im = im.resize((round(iw * sc), round(ih * sc)), Image.NEAREST if op.get("sharp") else Image.LANCZOS)
             left, top = (im.width - bw) // 2, round((im.height - bh) * op.get("fy", 0.5))
             img.paste(im.crop((left, top, left + bw, top + bh)), (round(op["x"] * S), round(op["y"] * S)))
         elif k == "text":
